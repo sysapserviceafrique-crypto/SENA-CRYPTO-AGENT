@@ -1,5 +1,5 @@
 const MODEL = "nvidia/nemotron-3-ultra-550b-a55b:free";
-const VERSION = "2.10.0";
+const VERSION = "2.11.0";
 const AGENTS = [
   { id: "SPOTTER", role: "Surveiller les marchés, détecter les variations inhabituelles et signaler les actifs à examiner." },
   { id: "ANALYSTE", role: "Interpréter les données disponibles, distinguer faits et hypothèses et expliquer les tendances." },
@@ -102,7 +102,10 @@ async function discoverBinanceCampaigns(env) {
   const sources = [
     "https://www.binance.com/en/support/announcement/",
     "https://www.binance.com/en/press",
-    "https://t.me/s/binance_announcements"
+    "https://t.me/s/binance_announcements",
+    "https://announcements.bybit.com/en/",
+    "https://www.okx.com/help/section/announcements-latest-announcements",
+    "https://www.okx.com/help/section/latest-events"
   ];
   const keywords = /airdrop|learn.?earn|reward|rewards|launchpool|megadrop|campaign|token voucher|word of the day|bonus blitz|giveaway|community rewards|activity|quiz/i;
   const clean = value => value.replace(/<[^>]*>/g, " ").replace(/&amp;/g, "&").replace(/&#x27;|&#39;/g, "'").replace(/&quot;/g, '"').replace(/&nbsp;/g, " ").replace(/\s+/g, " ").trim();
@@ -138,13 +141,19 @@ async function discoverBinanceCampaigns(env) {
           const title = clean(match[2]);
           let link = match[1].replace(/\\u002F/g, "/").replace(/&amp;/g, "&");
           if (!title || title.length < 12 || !keywords.test(title)) continue;
-          if (link.startsWith("/")) link = "https://www.binance.com" + link;
-          if (!/^https:\/\/www\.binance\.com\/(en\/(press|support\/announcement|square\/post))/i.test(link)) continue;
+          if (link.startsWith("/")) link = new URL(link, sourceUrl).toString();
+          let linkUrl;
+          try { linkUrl = new URL(link); } catch { continue; }
+          const host = linkUrl.hostname.toLowerCase();
+          const platform = /(^|\.)bybit\.com$|(^|\.)bybitglobal\.com$/.test(host) ? "Bybit" : /(^|\.)okx\.com$/.test(host) ? "OKX" : /(^|\.)binance\.com$/.test(host) ? "Binance" : null;
+          if (!platform || linkUrl.protocol !== "https:") continue;
+          const validPath = platform === "Binance" ? /^\/(en\/(press|support\/announcement|square\/post))/i.test(linkUrl.pathname) : platform === "Bybit" ? /\/article\//i.test(linkUrl.pathname) : /\/help\//i.test(linkUrl.pathname);
+          if (!validPath) continue;
           if (link.replace(/\/$/, "") === sourceUrl.replace(/\/$/, "")) continue;
           const normalized = link.split("?")[0];
           const idPart = normalized.split("/").filter(Boolean).slice(-2).join("-").toLowerCase().replace(/[^a-z0-9-]/g, "").slice(0,90);
-          const id = "binance-auto-" + (idPart || crypto.randomUUID().slice(0,12));
-          found.set(id, { id, title: title.slice(0,240), official_url: normalized, source_url: sourceUrl });
+          const id = platform.toLowerCase() + "-auto-" + (idPart || crypto.randomUUID().slice(0,12));
+          found.set(id, { id, platform, title: title.slice(0,240), official_url: normalized, source_url: sourceUrl });
         }
       }
       sourceResults.push({ source: sourceUrl, statut: "OK", liens_analyses: analyzed });
@@ -159,7 +168,7 @@ async function discoverBinanceCampaigns(env) {
     const classification = classifyCampaign(item.title);
     classificationCounts[classification.status] = (classificationCounts[classification.status] || 0) + 1;
     await env.DB.prepare("INSERT INTO reward_campaigns (id, platform, title, reward_asset, reward_amount, eligibility_country, start_at, end_at, requirements, deposit_required, fee_notes, status, official_url, source_url, last_verified_at, created_at) VALUES (?, ?, ?, NULL, NULL, ?, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET title=excluded.title, eligibility_country=excluded.eligibility_country, requirements=excluded.requirements, deposit_required=excluded.deposit_required, status=excluded.status, official_url=excluded.official_url, source_url=excluded.source_url, last_verified_at=excluded.last_verified_at")
-      .bind(item.id, "Binance", item.title, classification.country, classification.requirements, classification.deposit, "Frais, retrait et durée de validité à vérifier", classification.status, item.official_url, item.source_url, now, now).run();
+      .bind(item.id, item.platform || "Binance", item.title, classification.country, classification.requirements, classification.deposit, "Frais, retrait et durée de validité à vérifier", classification.status, item.official_url, item.source_url, now, now).run();
     saved++;
     const checks = [
       ["country", "Vérifier que la campagne est ouverte aux résidents de Côte d’Ivoire, y compris les campagnes internationales"],
@@ -190,8 +199,8 @@ async function reviewPendingCampaigns(env) {
     const now = new Date().toISOString();
     try {
       const u = new URL(campaign.official_url);
-      if (u.protocol !== "https:" || !/(^|\.)binance\.com$/i.test(u.hostname)) {
-        throw new Error("Source officielle Binance non confirmée.");
+      if (u.protocol !== "https:" || !/(^|\.)(binance\.com|bybit\.com|bybitglobal\.com|okx\.com)$/i.test(u.hostname)) {
+        throw new Error("Domaine officiel de plateforme non autorisé.");
       }
       const response = await fetch(u.toString(), {
         headers: { "accept": "text/html", "user-agent": "SENA-CRYPTO-AGENT/2.8 campaign-review" },
