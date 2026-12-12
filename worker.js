@@ -559,6 +559,10 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     const path = url.pathname.replace(/\/+$/, "") || "/";
+    // Les routes qui consomment l’IA ou lancent une recherche manuelle restent fermées au public. Le cron interne continue de fonctionner.
+    if (path === "/test" || path === "/v2/analyze" || path === "/v2/discover" || path === "/v2/review" || path.startsWith("/agent/") || path.startsWith("/v2/agent/")) {
+      return fail("Cette action est réservée au fonctionnement interne du système. La recherche automatique continue selon le calendrier.", 403);
+    }
     if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
     if (!["GET", "POST"].includes(request.method)) return fail("Méthode non autorisée.", 405);
     try {
