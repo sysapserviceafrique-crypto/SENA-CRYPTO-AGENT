@@ -1,5 +1,5 @@
 const MODEL = "nvidia/nemotron-3-ultra-550b-a55b:free";
-const VERSION = "2.5.0";
+const VERSION = "2.6.0";
 const AGENTS = [
   { id: "SPOTTER", role: "Surveiller les marchés, détecter les variations inhabituelles et signaler les actifs à examiner." },
   { id: "ANALYSTE", role: "Interpréter les données disponibles, distinguer faits et hypothèses et expliquer les tendances." },
@@ -147,32 +147,39 @@ const PUBLIC_WALLETS = {
   evm: "0x5509ECc12a8AAAC0678F50055876e036FD3dc633",
   bitcoin: "bc1qq9cg9h69j53z5hw9k82elkmqnjw9077uj76l5q"
 };
-async function rpcBalance(network, endpoint, address) {
-  try {
-    const response = await fetch(endpoint, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "eth_getBalance", params: [address, "latest"] })
-    });
-    if (!response.ok) throw new Error("HTTP " + response.status);
-    const data = await response.json();
-    if (data.error) throw new Error(data.error.message || "RPC error");
-    const wei = BigInt(data.result || "0x0");
-    const whole = wei / 1000000000000000000n;
-    const fraction = wei % 1000000000000000000n;
-    const amount = Number(whole) + Number(fraction) / 1e18;
-    return { reseau: network, actif: network === "BNB Smart Chain" ? "BNB" : network === "Polygon" ? "POL/MATIC" : network === "Arbitrum One" ? "ETH" : "ETH", solde: amount, statut: "OK" };
-  } catch (error) {
-    return { reseau: network, statut: "INDISPONIBLE", detail: error.message };
+async function rpcBalance(network, endpoints, address) {
+  const providers = Array.isArray(endpoints) ? endpoints : [endpoints];
+  const errors = [];
+  for (const endpoint of providers) {
+    try {
+      const response = await fetch(endpoint, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "eth_getBalance", params: [address, "latest"] }),
+        signal: AbortSignal.timeout(9000)
+      });
+      if (!response.ok) throw new Error("HTTP " + response.status);
+      const data = await response.json();
+      if (data.error) throw new Error(data.error.message || "RPC error");
+      if (typeof data.result !== "string" || !/^0x[0-9a-f]+$/i.test(data.result)) throw new Error("Réponse RPC invalide");
+      const wei = BigInt(data.result);
+      const whole = wei / 1000000000000000000n;
+      const fraction = wei % 1000000000000000000n;
+      const amount = Number(whole) + Number(fraction) / 1e18;
+      return { reseau: network, actif: network === "BNB Smart Chain" ? "BNB" : network === "Polygon" ? "POL/MATIC" : "ETH", solde: amount, statut: "OK", fournisseur: new URL(endpoint).hostname };
+    } catch (error) {
+      errors.push(new URL(endpoint).hostname + ": " + error.message);
+    }
   }
+  return { reseau: network, actif: network === "BNB Smart Chain" ? "BNB" : network === "Polygon" ? "POL/MATIC" : "ETH", statut: "INDISPONIBLE", detail: errors.join(" | ") };
 }
 async function walletSnapshot(env) {
   const address = PUBLIC_WALLETS.evm;
   const jobs = [
-    rpcBalance("Ethereum", "https://cloudflare-eth.com", address),
-    rpcBalance("BNB Smart Chain", "https://bsc-dataseed.binance.org", address),
-    rpcBalance("Polygon", "https://polygon-rpc.com", address),
-    rpcBalance("Arbitrum One", "https://arb1.arbitrum.io/rpc", address),
+    rpcBalance("Ethereum", ["https://ethereum-rpc.publicnode.com", "https://eth.llamarpc.com", "https://cloudflare-eth.com"], address),
+    rpcBalance("BNB Smart Chain", ["https://bsc-dataseed.binance.org", "https://bsc-rpc.publicnode.com"], address),
+    rpcBalance("Polygon", ["https://polygon-bor-rpc.publicnode.com", "https://polygon.llamarpc.com", "https://polygon-rpc.com"], address),
+    rpcBalance("Arbitrum One", ["https://arbitrum-one-rpc.publicnode.com", "https://arbitrum.llamarpc.com", "https://arb1.arbitrum.io/rpc"], address),
     (async () => {
       try {
         const response = await fetch("https://mempool.space/api/address/" + PUBLIC_WALLETS.bitcoin);
@@ -286,7 +293,7 @@ const DASHBOARD_HTML = `<!doctype html>
 :root{color-scheme:dark;--bg:#071b16;--panel:#102820;--line:#24483b;--green:#31d18a;--muted:#a8c2b5;--orange:#f3a64b}
 *{box-sizing:border-box}body{margin:0;background:linear-gradient(160deg,#071b16,#0b211b 55%,#102d22);color:#f4fff9;font:15px system-ui,Arial,sans-serif}header{padding:24px 18px 18px;border-bottom:1px solid var(--line);background:#071b16}main{max-width:1050px;margin:auto;padding:18px}h1{font-size:25px;margin:0 0 6px;letter-spacing:.3px}h2{font-size:18px;margin:0 0 14px}p{color:var(--muted);line-height:1.5}.sub{margin:0}.pill{display:inline-block;border:1px solid #267451;color:var(--green);padding:5px 10px;border-radius:30px;font-size:12px;margin:12px 5px 0 0}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:13px;margin:16px 0}.card{background:linear-gradient(145deg,#102820,#0d211b);border:1px solid var(--line);border-radius:15px;padding:16px;min-width:0}.muted{color:var(--muted)}.agent{border-left:3px solid var(--green)}.agent b{display:block;margin-bottom:5px}.stat{font-size:23px;font-weight:700;margin:5px 0}.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}button{background:var(--green);color:#052015;border:0;border-radius:10px;padding:11px 15px;font-weight:700;cursor:pointer}button.secondary{background:#203f32;color:#eafff3;border:1px solid #37614e}button:disabled{opacity:.5}input{width:100%;background:#071b16;color:#fff;border:1px solid #355748;border-radius:9px;padding:11px;margin:5px 0 12px}label{font-size:13px;color:var(--muted)}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#06150f;border:1px solid var(--line);padding:12px;border-radius:10px;color:#d9f7e8;max-height:420px;overflow:auto}.notice{border-left:3px solid var(--orange);padding:10px 13px;background:#2b2417;border-radius:8px;color:#f6d8a8;font-size:13px}footer{text-align:center;color:var(--muted);padding:25px;font-size:12px}
 </style></head><body>
-<header><h1>SENA CRYPTO AGENT</h1><p class="sub">Centre de commande · Version 2.0 · Surveillance et simulation uniquement</p><span class="pill" id="status">Connexion en cours…</span><span class="pill">5 agents IA</span><span class="pill">Trading réel désactivé</span></header>
+<header><h1>SENA CRYPTO AGENT</h1><p class="sub">Centre de commande · Version 2.6.0 · Surveillance et simulation uniquement</p><span class="pill" id="status">Connexion en cours…</span><span class="pill">5 agents IA</span><span class="pill">Trading réel désactivé</span></header>
 <main>
 <div class="notice">Ce tableau de bord fournit des informations et des calculs fictifs. Il ne passe aucun ordre et ne garantit aucun gain. Les données de marché peuvent être retardées ou indisponibles.</div>
 <section class="grid">
@@ -311,7 +318,7 @@ const DASHBOARD_HTML = `<!doctype html>
 <div><label>Prix de sortie (USD)</label><input id="exit" type="number" value="63000" min="0.000001"></div><div><label>Frais (%)</label><input id="fees" type="number" value="0.1" min="0" max="10" step="0.01"></div>
 </div><button id="simulate">Calculer la simulation</button><pre id="simulation-result">Aucun calcul lancé.</pre></section>
 <section class="card" style="margin-top:14px"><div class="row" style="justify-content:space-between"><h2>Historique des simulations</h2><button class="secondary" id="refresh-history">Actualiser</button></div><div id="history-list" class="muted">Chargement…</div></section>
-</main><footer>SENA CRYPTO AGENT · Mode simulation · Aucun portefeuille connecté · Aucune transaction réelle</footer>
+</main><footer>SENA CRYPTO AGENT · Suivi public en lecture seule · Mode simulation · Aucune transaction réelle</footer>
 <script>
 const $=id=>document.getElementById(id);
 async function api(path,options){const r=await fetch(path,options);const d=await r.json();if(!r.ok)throw new Error(d.erreur||"Erreur HTTP "+r.status);return d}
