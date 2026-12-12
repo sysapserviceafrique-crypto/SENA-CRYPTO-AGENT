@@ -1,5 +1,5 @@
 const MODEL = "nvidia/nemotron-3-ultra-550b-a55b:free";
-const VERSION = "2.1.0";
+const VERSION = "2.2.0";
 const AGENTS = [
   { id: "SPOTTER", role: "Surveiller les marchés, détecter les variations inhabituelles et signaler les actifs à examiner." },
   { id: "ANALYSTE", role: "Interpréter les données disponibles, distinguer faits et hypothèses et expliquer les tendances." },
@@ -74,6 +74,38 @@ async function marketData() {
       rang: x.rank === null ? null : Number(x.rank)
     }));
   return { source: "CoinLore", devise: "USD", selection: "15 actifs parmi les 100 premiers retournés, triés par variation absolue sur 24h", horodatage_utc: new Date().toISOString(), donnees: assets };
+}
+
+
+async function discoverBinanceCampaigns(env) {
+  if (!env.DB) throw new Error("Base D1 non connectée.");
+  const sourceUrl = "https://www.binance.com/en/press";
+  const response = await fetch(sourceUrl, { headers: { "accept": "text/html", "user-agent": "SENA-CRYPTO-AGENT/2.2 campaign-discovery" } });
+  if (!response.ok) throw new Error("Source officielle Binance indisponible (HTTP " + response.status + ").");
+  const html = await response.text();
+  const anchors = [...html.matchAll(/<a\b[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi)];
+  const keywords = /airdrop|learn.?earn|reward|rewards|launchpool|megadrop|campaign|token voucher|word of the day|share .* tokens|bonus blitz|distribution/i;
+  const clean = value => value.replace(/<[^>]*>/g, " ").replace(/&amp;/g, "&").replace(/&#x27;|&#39;/g, "'").replace(/&quot;/g, '"').replace(/&nbsp;/g, " ").replace(/\s+/g, " ").trim();
+  const found = new Map();
+  for (const match of anchors) {
+    const title = clean(match[2]);
+    let link = match[1];
+    if (!title || title.length < 12 || !keywords.test(title)) continue;
+    if (link.startsWith("/")) link = "https://www.binance.com" + link;
+    if (!/^https:\/\/www\.binance\.com\/(en\/(press|support\/announcement|square\/post))/i.test(link)) continue;
+    if (link.includes("/press") && link.replace(/\/$/, "") === sourceUrl) continue;
+    const idPart = link.split("?")[0].split("/").filter(Boolean).slice(-2).join("-").toLowerCase().replace(/[^a-z0-9-]/g, "").slice(0,90);
+    const id = "binance-auto-" + (idPart || crypto.randomUUID().slice(0,12));
+    found.set(id, { id, title: title.slice(0,240), official_url: link });
+  }
+  const now = new Date().toISOString();
+  let saved = 0;
+  for (const item of [...found.values()].slice(0,40)) {
+    await env.DB.prepare("INSERT INTO reward_campaigns (id, platform, title, reward_asset, reward_amount, eligibility_country, start_at, end_at, requirements, deposit_required, fee_notes, status, official_url, source_url, last_verified_at, created_at) VALUES (?, ?, ?, NULL, NULL, ?, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET title=excluded.title, official_url=excluded.official_url, last_verified_at=excluded.last_verified_at")
+      .bind(item.id, "Binance", item.title, "Côte d'Ivoire : éligibilité à vérifier dans le compte", "Annonce détectée automatiquement sur la newsroom officielle. Vérifier la période, le KYC, les pays admis, les tâches et la disponibilité dans le compte.", "INCONNU — ne pas participer avant vérification des conditions", "Frais et conditions de retrait à vérifier", "A_VERIFIER", item.official_url, sourceUrl, now, now).run();
+    saved++;
+  }
+  return { source: sourceUrl, annonces_pertinentes_detectees: found.size, campagnes_enregistrees_ou_actualisees: saved, verifie_le: now, statut: "DETECTION_AUTOMATIQUE_A_CONFIRMER", note: "La détection ne prouve ni l'éligibilité en Côte d'Ivoire, ni l'absence de dépôt, ni l'ouverture de la campagne." };
 }
 
 async function readBody(request) {
@@ -162,7 +194,7 @@ const DASHBOARD_HTML = `<!doctype html>
 <div class="card agent"><b>RECOMPENSES</b><span class="muted">Aide à repérer les récompenses gratuites et les arnaques.</span></div>
 <div class="card agent"><b>SIMULATEUR</b><span class="muted">Teste des scénarios fictifs, sans transaction réelle.</span></div>
 </section>
-<section class="card" style="margin-top:14px"><div class="row" style="justify-content:space-between"><h2>Campagnes de récompenses</h2><button class="secondary" id="refresh-rewards">Actualiser</button></div><p>Campagnes recensées et conditions à contrôler. Aucune inscription automatique ni récompense garantie.</p><div id="rewards-list" class="muted">Chargement…</div></section>
+<section class="card" style="margin-top:14px"><div class="row" style="justify-content:space-between"><h2>Campagnes de récompenses</h2><div class="row"><button class="secondary" id="discover-rewards">Lancer la recherche</button><button class="secondary" id="refresh-rewards">Actualiser</button></div></div><p>Détection automatique des annonces Binance. Chaque piste reste à vérifier avant participation.</p><pre id="discovery-result">Recherche automatique prête. Aucune inscription ni transaction n’est lancée.</pre><div id="rewards-list" class="muted">Chargement…</div></section>
 <section class="card"><div class="row" style="justify-content:space-between"><h2>Marché crypto</h2><button class="secondary" id="refresh-market">Actualiser</button></div><div id="market-list" class="muted">Chargement des données…</div></section>
 <section class="card" style="margin-top:14px"><h2>Analyse coordonnée des cinq agents</h2><p>Pose une question. Les agents partageront le même instantané de marché disponible.</p><label for="question">Ta question</label><input id="question" value="Fais un bilan du marché actuel et indique les principaux risques." maxlength="2000"><button id="analyze">Lancer l'analyse</button><pre id="analysis-result">Aucune analyse lancée.</pre></section>
 <section class="card" style="margin-top:14px"><h2>Simulateur fictif</h2><div class="grid">
@@ -183,10 +215,15 @@ async function loadHistory(){try{const d=await api("/v2/history");$("history-cou
 $("refresh-market").onclick=loadMarket;$("refresh-history").onclick=loadHistory;
 $("analyze").onclick=async()=>{const b=$("analyze");b.disabled=true;$("analysis-result").textContent="Les cinq agents travaillent…";try{const d=await api("/v2/analyze",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({question:$("question").value})});$("analysis-result").textContent=d.resultats.map(x=>"AGENT "+x.agent+" · "+x.statut+String.fromCharCode(10)+(x.reponse||x.erreur)).join(String.fromCharCode(10)+String.fromCharCode(10))}catch(e){$("analysis-result").textContent="Erreur : "+e.message}finally{b.disabled=false}};
 $("simulate").onclick=async()=>{const b=$("simulate");b.disabled=true;$("simulation-result").textContent="Calcul en cours…";try{const d=await api("/v2/simulate",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({actif:$("asset").value,capital_usd:Number($("capital").value),allocation_pct:Number($("allocation").value),prix_entree:Number($("entry").value),prix_sortie:Number($("exit").value),frais_pct:Number($("fees").value),slippage_pct:0.1})});$("simulation-result").textContent=JSON.stringify(d,null,2);loadHistory()}catch(e){$("simulation-result").textContent="Erreur : "+e.message}finally{b.disabled=false}};
-$("refresh-rewards").onclick=loadRewards;loadStatus();loadMarket();loadHistory();loadRewards();
+$("refresh-rewards").onclick=loadRewards;
+$("discover-rewards").onclick=async()=>{const b=$("discover-rewards");b.disabled=true;$("discovery-result").textContent="Recherche sur la source officielle Binance…";try{const d=await api("/v2/discover",{method:"POST"});$("discovery-result").textContent=JSON.stringify(d,null,2);await loadRewards()}catch(e){$("discovery-result").textContent="Recherche impossible : "+e.message}finally{b.disabled=false}};
+loadStatus();loadMarket();loadHistory();loadRewards();
 </script></body></html>`;
 
 export default {
+  async scheduled(controller, env, ctx) {
+    ctx.waitUntil(discoverBinanceCampaigns(env).catch(error => console.error(JSON.stringify({ mission: "RECHERCHE_CAMPAGNES", erreur: error.message, horodatage: new Date().toISOString() }))));
+  },
   async fetch(request, env) {
     const url = new URL(request.url);
     const path = url.pathname.replace(/\/+$/, "") || "/";
@@ -245,6 +282,10 @@ export default {
         const result = simulate(input);
         const persistence = await saveSimulation(env, result);
         return json({ ...result, stockage: persistence, mode: "SIMULATION" });
+      }
+      if (path === "/v2/discover" && request.method === "POST") {
+        const result = await discoverBinanceCampaigns(env);
+        return json({ mission: "RECHERCHE_CAMPAGNES", ...result });
       }
       if (path === "/v2/rewards" && request.method === "GET") {
         if (!env.DB) return json({ statut: "BASE_NON_CONNECTEE", campagnes: [], message: "La base D1 n'est pas liée." });
