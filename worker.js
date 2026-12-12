@@ -1,5 +1,5 @@
 const MODEL = "nvidia/nemotron-3-ultra-550b-a55b:free";
-const VERSION = "2.6.4";
+const VERSION = "2.6.5";
 const AGENTS = [
   { id: "SPOTTER", role: "Surveiller les marchés, détecter les variations inhabituelles et signaler les actifs à examiner." },
   { id: "ANALYSTE", role: "Interpréter les données disponibles, distinguer faits et hypothèses et expliquer les tendances." },
@@ -176,10 +176,10 @@ async function rpcBalance(network, endpoints, address) {
 async function walletSnapshot(env) {
   const address = PUBLIC_WALLETS.evm;
   const jobs = [
-    rpcBalance("Ethereum", ["https://ethereum-rpc.publicnode.com", "https://eth.llamarpc.com", "https://cloudflare-eth.com"], address),
-    rpcBalance("BNB Smart Chain", ["https://bsc-dataseed.binance.org", "https://bsc-rpc.publicnode.com"], address),
-    rpcBalance("Polygon", ["https://polygon-bor-rpc.publicnode.com", "https://polygon.llamarpc.com", "https://polygon-rpc.com"], address),
-    rpcBalance("Arbitrum One", ["https://arbitrum-one-rpc.publicnode.com", "https://arbitrum.llamarpc.com", "https://arb1.arbitrum.io/rpc"], address),
+    rpcBalance("Ethereum", ["https://ethereum-rpc.publicnode.com", "https://eth.llamarpc.com", "https://public.1rpc.io/eth", "https://eth.drpc.org", "https://mainnet.gateway.tenderly.co"], address),
+    rpcBalance("BNB Smart Chain", ["https://bsc-dataseed.binance.org", "https://bsc-rpc.publicnode.com", "https://public.1rpc.io/bnb"], address),
+    rpcBalance("Polygon", ["https://polygon-bor-rpc.publicnode.com", "https://polygon.drpc.org", "https://public.1rpc.io/matic", "https://polygon.llamarpc.com"], address),
+    rpcBalance("Arbitrum One", ["https://arbitrum-one-rpc.publicnode.com", "https://arbitrum.llamarpc.com", "https://public.1rpc.io/arbitrum", "https://arb1.arbitrum.io/rpc"], address),
     (async () => {
       try {
         const response = await fetch("https://mempool.space/api/address/" + PUBLIC_WALLETS.bitcoin, { signal: AbortSignal.timeout(5000) });
@@ -228,7 +228,7 @@ async function walletSnapshot(env) {
 const TOKEN_NETWORKS = [
   {
     reseau: "Ethereum",
-    rpc: ["https://ethereum-rpc.publicnode.com", "https://eth.llamarpc.com", "https://cloudflare-eth.com"],
+    rpc: ["https://ethereum-rpc.publicnode.com", "https://eth.llamarpc.com", "https://public.1rpc.io/eth", "https://eth.drpc.org", "https://mainnet.gateway.tenderly.co"],
     tokens: [
       { symbole: "USDT", nom: "Tether USD", contrat: "0xdAC17F958D2ee523a2206206994597C13D831ec7", decimals: 6 },
       { symbole: "USDC", nom: "USD Coin", contrat: "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48", decimals: 6 },
@@ -237,7 +237,7 @@ const TOKEN_NETWORKS = [
   },
   {
     reseau: "BNB Smart Chain",
-    rpc: ["https://bsc-dataseed.binance.org", "https://bsc-rpc.publicnode.com"],
+    rpc: ["https://bsc-dataseed.binance.org", "https://bsc-rpc.publicnode.com", "https://public.1rpc.io/bnb"],
     tokens: [
       { symbole: "USDT", nom: "Tether USD (BEP-20)", contrat: "0x55d398326f99059fF775485246999027B3197955", decimals: 18 },
       { symbole: "USDC", nom: "USD Coin (BEP-20)", contrat: "0x8AC76a51cc950d9822D68b83fE1Ad97B32Cd580d", decimals: 18 }
@@ -245,7 +245,7 @@ const TOKEN_NETWORKS = [
   },
   {
     reseau: "Polygon",
-    rpc: ["https://polygon-bor-rpc.publicnode.com", "https://polygon.llamarpc.com", "https://polygon-rpc.com"],
+    rpc: ["https://polygon-bor-rpc.publicnode.com", "https://polygon.drpc.org", "https://public.1rpc.io/matic", "https://polygon.llamarpc.com"],
     tokens: [
       { symbole: "USDT", nom: "Tether USD (Polygon)", contrat: "0xc2132D05D31c914a87C6611C10748AEb04B58e8F", decimals: 6 },
       { symbole: "USDC", nom: "USD Coin (Polygon)", contrat: "0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359", decimals: 6 },
@@ -254,7 +254,7 @@ const TOKEN_NETWORKS = [
   },
   {
     reseau: "Arbitrum One",
-    rpc: ["https://arbitrum-one-rpc.publicnode.com", "https://arbitrum.llamarpc.com", "https://arb1.arbitrum.io/rpc"],
+    rpc: ["https://arbitrum-one-rpc.publicnode.com", "https://arbitrum.llamarpc.com", "https://public.1rpc.io/arbitrum", "https://arb1.arbitrum.io/rpc"],
     tokens: [
       { symbole: "USDT", nom: "Tether USD (Arbitrum)", contrat: "0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9", decimals: 6 },
       { symbole: "USDC", nom: "USD Coin (Arbitrum)", contrat: "0xaf88d065e77c8cC2239327C5EDb3A432268e5831", decimals: 6 }
@@ -393,7 +393,7 @@ const DASHBOARD_HTML = `<!doctype html>
 :root{color-scheme:dark;--bg:#071b16;--panel:#102820;--line:#24483b;--green:#31d18a;--muted:#a8c2b5;--orange:#f3a64b}
 *{box-sizing:border-box}body{margin:0;background:linear-gradient(160deg,#071b16,#0b211b 55%,#102d22);color:#f4fff9;font:15px system-ui,Arial,sans-serif}header{padding:24px 18px 18px;border-bottom:1px solid var(--line);background:#071b16}main{max-width:1050px;margin:auto;padding:18px}h1{font-size:25px;margin:0 0 6px;letter-spacing:.3px}h2{font-size:18px;margin:0 0 14px}p{color:var(--muted);line-height:1.5}.sub{margin:0}.pill{display:inline-block;border:1px solid #267451;color:var(--green);padding:5px 10px;border-radius:30px;font-size:12px;margin:12px 5px 0 0}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:13px;margin:16px 0}.card{background:linear-gradient(145deg,#102820,#0d211b);border:1px solid var(--line);border-radius:15px;padding:16px;min-width:0}.muted{color:var(--muted)}.agent{border-left:3px solid var(--green)}.agent b{display:block;margin-bottom:5px}.stat{font-size:23px;font-weight:700;margin:5px 0}.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}button{background:var(--green);color:#052015;border:0;border-radius:10px;padding:11px 15px;font-weight:700;cursor:pointer}button.secondary{background:#203f32;color:#eafff3;border:1px solid #37614e}button:disabled{opacity:.5}input{width:100%;background:#071b16;color:#fff;border:1px solid #355748;border-radius:9px;padding:11px;margin:5px 0 12px}label{font-size:13px;color:var(--muted)}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#06150f;border:1px solid var(--line);padding:12px;border-radius:10px;color:#d9f7e8;max-height:420px;overflow:auto}.notice{border-left:3px solid var(--orange);padding:10px 13px;background:#2b2417;border-radius:8px;color:#f6d8a8;font-size:13px}footer{text-align:center;color:var(--muted);padding:25px;font-size:12px}
 </style></head><body>
-<header><h1>SENA CRYPTO AGENT</h1><p class="sub">Centre de commande · Version 2.6.4 · Surveillance et simulation uniquement</p><span class="pill" id="status">Connexion en cours…</span><span class="pill">5 agents IA</span><span class="pill">Trading réel désactivé</span></header>
+<header><h1>SENA CRYPTO AGENT</h1><p class="sub">Centre de commande · Version 2.6.5 · Surveillance et simulation uniquement</p><span class="pill" id="status">Connexion en cours…</span><span class="pill">5 agents IA</span><span class="pill">Trading réel désactivé</span></header>
 <main>
 <div class="notice">Ce tableau de bord fournit des informations et des calculs fictifs. Il ne passe aucun ordre et ne garantit aucun gain. Les données de marché peuvent être retardées ou indisponibles.</div>
 <section class="grid">
