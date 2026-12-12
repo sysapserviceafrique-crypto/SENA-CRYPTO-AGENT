@@ -1,5 +1,5 @@
 const MODEL = "nvidia/nemotron-3-ultra-550b-a55b:free";
-const VERSION = "2.7.1";
+const VERSION = "2.8.0";
 const AGENTS = [
   { id: "SPOTTER", role: "Surveiller les marchés, détecter les variations inhabituelles et signaler les actifs à examiner." },
   { id: "ANALYSTE", role: "Interpréter les données disponibles, distinguer faits et hypothèses et expliquer les tendances." },
@@ -550,7 +550,10 @@ loadStatus();loadMarket();loadHistory();loadRewards();loadRewardTasks();loadWall
 
 export default {
   async scheduled(controller, env, ctx) {
-    ctx.waitUntil(discoverBinanceCampaigns(env).catch(error => console.error(JSON.stringify({ mission: "RECHERCHE_CAMPAGNES", erreur: error.message, horodatage: new Date().toISOString() }))));
+    ctx.waitUntil((async () => {
+      await discoverBinanceCampaigns(env);
+      await reviewPendingCampaigns(env);
+    })().catch(error => console.error(JSON.stringify({ mission: "CYCLE_RECOMPENSES", erreur: error.message, horodatage: new Date().toISOString() }))));
   },
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -614,6 +617,9 @@ export default {
       if (path === "/v2/discover" && request.method === "POST") {
         const result = await discoverBinanceCampaigns(env);
         return json({ mission: "RECHERCHE_CAMPAGNES", ...result });
+      }
+      if (path === "/v2/review" && request.method === "POST") {
+        return json({ mission: "ANALYSE_CONDITIONS_OFFICIELLES", ...(await reviewPendingCampaigns(env)) });
       }
       if (path === "/v2/wallet" && request.method === "GET") {
         const snapshot = await walletSnapshot(env);
