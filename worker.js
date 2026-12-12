@@ -141,6 +141,49 @@ async function saveSimulation(env, result) {
   }
 }
 
+const DASHBOARD_HTML = \`<!doctype html>
+<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#071b16"><title>SENA CRYPTO AGENT</title>
+<style>
+:root{color-scheme:dark;--bg:#071b16;--panel:#102820;--line:#24483b;--green:#31d18a;--muted:#a8c2b5;--orange:#f3a64b}
+*{box-sizing:border-box}body{margin:0;background:linear-gradient(160deg,#071b16,#0b211b 55%,#102d22);color:#f4fff9;font:15px system-ui,Arial,sans-serif}header{padding:24px 18px 18px;border-bottom:1px solid var(--line);background:#071b16}main{max-width:1050px;margin:auto;padding:18px}h1{font-size:25px;margin:0 0 6px;letter-spacing:.3px}h2{font-size:18px;margin:0 0 14px}p{color:var(--muted);line-height:1.5}.sub{margin:0}.pill{display:inline-block;border:1px solid #267451;color:var(--green);padding:5px 10px;border-radius:30px;font-size:12px;margin:12px 5px 0 0}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:13px;margin:16px 0}.card{background:linear-gradient(145deg,#102820,#0d211b);border:1px solid var(--line);border-radius:15px;padding:16px;min-width:0}.muted{color:var(--muted)}.agent{border-left:3px solid var(--green)}.agent b{display:block;margin-bottom:5px}.stat{font-size:23px;font-weight:700;margin:5px 0}.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}button{background:var(--green);color:#052015;border:0;border-radius:10px;padding:11px 15px;font-weight:700;cursor:pointer}button.secondary{background:#203f32;color:#eafff3;border:1px solid #37614e}button:disabled{opacity:.5}input{width:100%;background:#071b16;color:#fff;border:1px solid #355748;border-radius:9px;padding:11px;margin:5px 0 12px}label{font-size:13px;color:var(--muted)}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#06150f;border:1px solid var(--line);padding:12px;border-radius:10px;color:#d9f7e8;max-height:420px;overflow:auto}.notice{border-left:3px solid var(--orange);padding:10px 13px;background:#2b2417;border-radius:8px;color:#f6d8a8;font-size:13px}footer{text-align:center;color:var(--muted);padding:25px;font-size:12px}
+</style></head><body>
+<header><h1>SENA CRYPTO AGENT</h1><p class="sub">Centre de commande · Version 2.0 · Surveillance et simulation uniquement</p><span class="pill" id="status">Connexion en cours…</span><span class="pill">5 agents IA</span><span class="pill">Trading réel désactivé</span></header>
+<main>
+<div class="notice">Ce tableau de bord fournit des informations et des calculs fictifs. Il ne passe aucun ordre et ne garantit aucun gain. Les données de marché peuvent être retardées ou indisponibles.</div>
+<section class="grid">
+<div class="card"><div class="muted">État du système</div><div class="stat" id="system">Vérification…</div><div class="muted" id="model">—</div></div>
+<div class="card"><div class="muted">Source de marché</div><div class="stat">CoinLore</div><div class="muted" id="market-time">En attente de données</div></div>
+<div class="card"><div class="muted">Historique</div><div class="stat" id="history-count">—</div><div class="muted">Simulations enregistrées dans D1</div></div>
+</section>
+<h2>Les cinq agents</h2><section class="grid">
+<div class="card agent"><b>SPOTTER</b><span class="muted">Repère les variations et actifs à surveiller.</span></div>
+<div class="card agent"><b>ANALYSTE</b><span class="muted">Interprète les données et explique les tendances.</span></div>
+<div class="card agent"><b>RISQUE</b><span class="muted">Évalue volatilité, liquidité et scénarios de perte.</span></div>
+<div class="card agent"><b>RECOMPENSES</b><span class="muted">Aide à repérer les récompenses gratuites et les arnaques.</span></div>
+<div class="card agent"><b>SIMULATEUR</b><span class="muted">Teste des scénarios fictifs, sans transaction réelle.</span></div>
+</section>
+<section class="card"><div class="row" style="justify-content:space-between"><h2>Marché crypto</h2><button class="secondary" id="refresh-market">Actualiser</button></div><div id="market-list" class="muted">Chargement des données…</div></section>
+<section class="card" style="margin-top:14px"><h2>Analyse coordonnée des cinq agents</h2><p>Pose une question. Les agents partageront le même instantané de marché disponible.</p><label for="question">Ta question</label><input id="question" value="Fais un bilan du marché actuel et indique les principaux risques." maxlength="2000"><button id="analyze">Lancer l'analyse</button><pre id="analysis-result">Aucune analyse lancée.</pre></section>
+<section class="card" style="margin-top:14px"><h2>Simulateur fictif</h2><div class="grid">
+<div><label>Actif</label><input id="asset" value="BTC_TEST"></div><div><label>Capital fictif (USD)</label><input id="capital" type="number" value="1000" min="1"></div>
+<div><label>Allocation (%)</label><input id="allocation" type="number" value="10" min="0.01" max="100" step="0.01"></div><div><label>Prix d'entrée (USD)</label><input id="entry" type="number" value="60000" min="0.000001"></div>
+<div><label>Prix de sortie (USD)</label><input id="exit" type="number" value="63000" min="0.000001"></div><div><label>Frais (%)</label><input id="fees" type="number" value="0.1" min="0" max="10" step="0.01"></div>
+</div><button id="simulate">Calculer la simulation</button><pre id="simulation-result">Aucun calcul lancé.</pre></section>
+<section class="card" style="margin-top:14px"><div class="row" style="justify-content:space-between"><h2>Historique des simulations</h2><button class="secondary" id="refresh-history">Actualiser</button></div><div id="history-list" class="muted">Chargement…</div></section>
+</main><footer>SENA CRYPTO AGENT · Mode simulation · Aucun portefeuille connecté · Aucune transaction réelle</footer>
+<script>
+const $=id=>document.getElementById(id);
+async function api(path,options){const r=await fetch(path,options);const d=await r.json();if(!r.ok)throw new Error(d.erreur||"Erreur HTTP "+r.status);return d}
+function money(v){return Number(v).toLocaleString("fr-FR",{maximumFractionDigits:6})}
+async function loadStatus(){try{const d=await api("/v2/status");$("status").textContent="Système actif";$("system").textContent=d.statut;$("model").textContent=d.modele_ia+" · D1 : "+d.base_donnees}catch(e){$("status").textContent="Connexion à vérifier";$("system").textContent=e.message}}
+async function loadMarket(){const box=$("market-list");box.textContent="Chargement…";try{const d=await api("/v2/market");$("market-time").textContent="Données reçues : "+new Date(d.horodatage_utc).toLocaleString("fr-FR");box.innerHTML="<div class='grid'>"+d.donnees.map(a=>"<div class='card'><b>"+a.symbole+" · "+a.actif+"</b><div class='stat'>$"+money(a.prix_usd)+"</div><span class='muted'>24 h : "+(a.variation_24h_pct===null?"n/d":a.variation_24h_pct+" %")+"</span></div>").join("")+"</div>"}catch(e){box.textContent="Données indisponibles : "+e.message}}
+async function loadHistory(){try{const d=await api("/v2/history");$("history-count").textContent=d.simulations.length;$("history-list").innerHTML=d.simulations.length?d.simulations.map(s=>"<div class='row' style='justify-content:space-between;border-bottom:1px solid #24483b;padding:9px 0'><span><b>"+s.actif+"</b><br><small class='muted'>"+new Date(s.created_at).toLocaleString("fr-FR")+"</small></span><span>"+money(s.resultat_net_usd)+" USD<br><small class='muted'>"+s.rendement_pct+" %</small></span></div>").join(""):"Aucune simulation enregistrée."}catch(e){$("history-list").textContent=e.message}}
+$("refresh-market").onclick=loadMarket;$("refresh-history").onclick=loadHistory;
+$("analyze").onclick=async()=>{const b=$("analyze");b.disabled=true;$("analysis-result").textContent="Les cinq agents travaillent…";try{const d=await api("/v2/analyze",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({question:$("question").value})});$("analysis-result").textContent=d.resultats.map(x=>"AGENT "+x.agent+" · "+x.statut+"\n"+(x.reponse||x.erreur)).join("\n\n")}catch(e){$("analysis-result").textContent="Erreur : "+e.message}finally{b.disabled=false}};
+$("simulate").onclick=async()=>{const b=$("simulate");b.disabled=true;$("simulation-result").textContent="Calcul en cours…";try{const d=await api("/v2/simulate",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({actif:$("asset").value,capital_usd:Number($("capital").value),allocation_pct:Number($("allocation").value),prix_entree:Number($("entry").value),prix_sortie:Number($("exit").value),frais_pct:Number($("fees").value),slippage_pct:0.1})});$("simulation-result").textContent=JSON.stringify(d,null,2);loadHistory()}catch(e){$("simulation-result").textContent="Erreur : "+e.message}finally{b.disabled=false}};
+loadStatus();loadMarket();loadHistory();
+</script></body></html>\`;
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -148,6 +191,7 @@ export default {
     if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
     if (!["GET", "POST"].includes(request.method)) return fail("Méthode non autorisée.", 405);
     try {
+      if (path === "/dashboard") return new Response(DASHBOARD_HTML, { headers: { ...cors, "content-type": "text/html; charset=utf-8" } });
       if (path === "/" || path === "/v2") return json({
         projet: "SENA CRYPTO AGENT",
         version: VERSION,
