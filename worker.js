@@ -84,7 +84,7 @@ async function discoverBinanceCampaigns(env) {
     "https://www.binance.com/en/press"
   ];
   const keywords = /airdrop|learn.?earn|reward|rewards|launchpool|megadrop|campaign|token voucher|word of the day|bonus blitz|giveaway|community rewards|activity|quiz/i;
-  const clean = value => value.replace(/<[^>]*>/g, " ").replace(/&amp;/g, "&").replace(/&#x27;|&#39;/g, "'").replace(/&quot;/g, '"').replace(/&nbsp;/g, " ").replace(/\\s+/g, " ").trim();
+  const clean = value => value.replace(/<[^>]*>/g, " ").replace(/&amp;/g, "&").replace(/&#x27;|&#39;/g, "'").replace(/&quot;/g, '"').replace(/&nbsp;/g, " ").replace(/\s+/g, " ").trim();
   const found = new Map();
   const sourceResults = [];
   for (const sourceUrl of sources) {
@@ -92,14 +92,14 @@ async function discoverBinanceCampaigns(env) {
       const response = await fetch(sourceUrl, { headers: { "accept": "text/html", "user-agent": "SENA-CRYPTO-AGENT/2.3 campaign-discovery" } });
       if (!response.ok) { sourceResults.push({ source: sourceUrl, statut: "HTTP_" + response.status }); continue; }
       const html = await response.text();
-      const anchors = [...html.matchAll(/<a\\b[^>]*href=["']([^"']+)["'][^>]*>([\\s\\S]*?)<\\/a>/gi)];
+      const anchors = [...html.matchAll(/<a\b[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi)];
       for (const match of anchors) {
         const title = clean(match[2]);
-        let link = match[1].replace(/\\\\u002F/g, "/").replace(/&amp;/g, "&");
+        let link = match[1].replace(/\\u002F/g, "/").replace(/&amp;/g, "&");
         if (!title || title.length < 12 || !keywords.test(title)) continue;
         if (link.startsWith("/")) link = "https://www.binance.com" + link;
-        if (!/^https:\\/\\/www\\.binance\\.com\\/(en\\/(press|support\\/announcement|square\\/post))/i.test(link)) continue;
-        if (link.replace(/\\/$/, "") === sourceUrl.replace(/\\/$/, "")) continue;
+        if (!/^https:\/\/www\.binance\.com\/(en\/(press|support\/announcement|square\/post))/i.test(link)) continue;
+        if (link.replace(/\/$/, "") === sourceUrl.replace(/\/$/, "")) continue;
         const normalized = link.split("?")[0];
         const idPart = normalized.split("/").filter(Boolean).slice(-2).join("-").toLowerCase().replace(/[^a-z0-9-]/g, "").slice(0,90);
         const id = "binance-auto-" + (idPart || crypto.randomUUID().slice(0,12));
