@@ -79,8 +79,11 @@ async function marketData() {
 
 function classifyCampaign(title) {
   const text = String(title || "").toLowerCase();
-  if (/\b(p2p|trading|trade|spot|futures|margin|volume|transaction|buy crypto|purchase|acheter|achat)\b/i.test(text)) {
+  if (/\b(p2p|trading|trade|spot|futures|margin|volume|transaction|exchange)\b/i.test(text)) {
     return { status: "EXCLUE_TRADING", country: "Côte d'Ivoire : non vérifiée", requirements: "Titre détecté comme lié au trading ou à une transaction. Exclu automatiquement selon la règle sans trading ; conditions complètes à relire avant toute autre conclusion.", deposit: "NON RETENU — trading/transaction détecté" };
+  }
+  if (/\b(buy crypto|purchase|acheter|achat)\b/i.test(text)) {
+    return { status: "EXCLUE_ACHAT", country: "Côte d'Ivoire : non vérifiée", requirements: "Titre détecté comme exigeant un achat de cryptoactifs. Exclu automatiquement selon la règle sans achat.", deposit: "ACHAT DE CRYPTO DÉTECTÉ DANS LE TITRE" };
   }
   if (/\b(deposit|depositing|top.?up|minimum deposit|dépôt|recharge)\b/i.test(text)) {
     return { status: "EXCLUE_DEPOT", country: "Côte d'Ivoire : non vérifiée", requirements: "Titre détecté comme exigeant un dépôt ou une recharge. Exclu automatiquement selon la règle sans dépôt.", deposit: "OUI / DÉPÔT DÉTECTÉ DANS LE TITRE" };
