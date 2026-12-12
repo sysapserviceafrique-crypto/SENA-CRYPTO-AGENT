@@ -225,13 +225,13 @@ async function reviewPendingCampaigns(env) {
       const match = raw.match(/\{[\s\S]*\}/);
       if (!match) throw new Error("Réponse d'analyse non structurée.");
       const result = JSON.parse(match[0]);
-      const allowed = ["ELIGIBLE_SANS_DEPOT","EXCLUE_TRADING","EXCLUE_ACHAT","EXCLUE_DEPOT","EXCLUE_BLOCAGE","NON_ELIGIBLE_COMPTE_EXISTANT","A_VERIFIER"];
+      const allowed = ["ELIGIBLE_SANS_DEPOT","EXCLUE_TRADING","EXCLUE_ACHAT","EXCLUE_DEPOT","EXCLUE_BLOCAGE","EXCLUE_GEO","NON_ELIGIBLE_COMPTE_EXISTANT","A_VERIFIER"];
       const status = allowed.includes(result.status) ? result.status : "A_VERIFIER";
       const country = ["OUVERTE_INTERNATIONAL","COTE_IVOIRE_ADMISE","REFUSEE","RESTREINTE_AUTRE_PAYS","INCONNUE"].includes(result.country) ? result.country : "INCONNUE";
       const unknown = country === "INCONNUE" || result.deposit === "INCONNU" || result.trading === "INCONNU" || result.purchase === "INCONNU" || result.locking === "INCONNU";
       const safeStatus = status === "ELIGIBLE_SANS_DEPOT" && !unknown && (country === "OUVERTE_INTERNATIONAL" || country === "COTE_IVOIRE_ADMISE") &&
         result.deposit === "NON" && result.trading === "NON" && result.purchase === "NON" && result.locking === "NON"
-        ? "ELIGIBLE_SANS_DEPOT" : (status.startsWith("EXCLUE_") || status === "NON_ELIGIBLE_COMPTE_EXISTANT" ? status : "A_VERIFIER");
+        ? "ELIGIBLE_SANS_DEPOT" : (country === "RESTREINTE_AUTRE_PAYS" || country === "REFUSEE" ? "EXCLUE_GEO" : status.startsWith("EXCLUE_") || status === "NON_ELIGIBLE_COMPTE_EXISTANT" ? status : "A_VERIFIER");
       const reason = String(result.reason || "Conditions à vérifier").slice(0, 900);
       const evidence = String(result.evidence || "INSUFFISANT").slice(0, 500);
       const requirements = reason + " · Preuve relevée : " + evidence;
@@ -239,7 +239,7 @@ async function reviewPendingCampaigns(env) {
       await env.DB.prepare("UPDATE reward_campaigns SET status = ?, eligibility_country = ?, requirements = ?, deposit_required = ?, fee_notes = ?, last_verified_at = ? WHERE id = ?")
         .bind(safeStatus, country === "OUVERTE_INTERNATIONAL" ? "Campagne ouverte à l’international selon le texte officiel" : country === "COTE_IVOIRE_ADMISE" ? "Côte d’Ivoire admise selon le texte officiel" : country === "REFUSEE" ? "Côte d’Ivoire exclue par le texte officiel" : country === "RESTREINTE_AUTRE_PAYS" ? "Réservée à un autre pays/région — non admissible" : "Portée géographique non confirmée", requirements, deposit, "Analyse IA du texte officiel ; vérifier toute ambiguïté avant participation.", now, campaign.id).run();
       const checks = [
-        ["country", "Vérifier l'admission de la Côte d'Ivoire", country === "CONFIRMEE" ? "CONFIRME" : "A_VERIFIER"],
+        ["country", "Vérifier l’ouverture internationale et l’éligibilité du résident ivoirien", (country === "OUVERTE_INTERNATIONAL" || country === "COTE_IVOIRE_ADMISE") ? "CONFIRME" : country === "RESTREINTE_AUTRE_PAYS" || country === "REFUSEE" ? "EXCLU" : "A_VERIFIER"],
         ["costs", "Vérifier zéro dépôt, achat, trading et blocage", safeStatus === "ELIGIBLE_SANS_DEPOT" ? "CONFIRME" : safeStatus.startsWith("EXCLUE_") ? "EXCLU" : "A_VERIFIER"],
         ["participation", "Participation sur le compte personnel", result.human_action === "NON" ? "A_VERIFIER" : "ACTION_HUMAINE_REQUISE"]
       ];
