@@ -1,5 +1,5 @@
 const MODEL = "nvidia/nemotron-3-ultra-550b-a55b:free";
-const VERSION = "2.6.3";
+const VERSION = "2.6.4";
 const AGENTS = [
   { id: "SPOTTER", role: "Surveiller les marchés, détecter les variations inhabituelles et signaler les actifs à examiner." },
   { id: "ANALYSTE", role: "Interpréter les données disponibles, distinguer faits et hypothèses et expliquer les tendances." },
@@ -219,60 +219,107 @@ async function walletSnapshot(env) {
     jetons: tokenSnapshot,
     adresses: { EVM: PUBLIC_WALLETS.evm, Bitcoin: PUBLIC_WALLETS.bitcoin },
     soldes: balances,
-    securite: "Aucune clé privée, phrase de récupération, signature ou transaction utilisée. Les jetons ERC-20/BEP-20 et autres tokens ne sont pas encore inclus.",
+    securite: "Aucune clé privée, phrase de récupération, signature ou transaction utilisée. Les jetons surveillés sont vérifiés par appels RPC publics ; seuls les contrats listés dans la surveillance sont couverts.",
     suivi: env.DB ? "Les soldes sont comparés au dernier relevé pour repérer une hausse ou une baisse. Une hausse n'est pas une preuve de récompense : il faut identifier la transaction." : "Historique non disponible."
   };
 }
 
 
-const TOKEN_EXPLORERS = [
-  { reseau: "Ethereum", base: "https://eth.blockscout.com" },
-  { reseau: "Polygon", base: "https://polygon.blockscout.com" },
-  { reseau: "Arbitrum One", base: "https://arbitrum.blockscout.com" }
+const TOKEN_NETWORKS = [
+  {
+    reseau: "Ethereum",
+    rpc: ["https://ethereum-rpc.publicnode.com", "https://eth.llamarpc.com", "https://cloudflare-eth.com"],
+    tokens: [
+      { symbole: "USDT", nom: "Tether USD", contrat: "0xdAC17F958D2ee523a2206206994597C13D831ec7", decimals: 6 },
+      { symbole: "USDC", nom: "USD Coin", contrat: "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48", decimals: 6 },
+      { symbole: "DAI", nom: "Dai Stablecoin", contrat: "0x6B175474E89094C44Da98b954EedeAC495271d0F", decimals: 18 }
+    ]
+  },
+  {
+    reseau: "BNB Smart Chain",
+    rpc: ["https://bsc-dataseed.binance.org", "https://bsc-rpc.publicnode.com"],
+    tokens: [
+      { symbole: "USDT", nom: "Tether USD (BEP-20)", contrat: "0x55d398326f99059fF775485246999027B3197955", decimals: 18 },
+      { symbole: "USDC", nom: "USD Coin (BEP-20)", contrat: "0x8AC76a51cc950d9822D68b83fE1Ad97B32Cd580d", decimals: 18 }
+    ]
+  },
+  {
+    reseau: "Polygon",
+    rpc: ["https://polygon-bor-rpc.publicnode.com", "https://polygon.llamarpc.com", "https://polygon-rpc.com"],
+    tokens: [
+      { symbole: "USDT", nom: "Tether USD (Polygon)", contrat: "0xc2132D05D31c914a87C6611C10748AEb04B58e8F", decimals: 6 },
+      { symbole: "USDC", nom: "USD Coin (Polygon)", contrat: "0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359", decimals: 6 },
+      { symbole: "USDC.e", nom: "Bridged USDC (Polygon)", contrat: "0x2791Bca1f2de4661ED88A30C99A7a9449Aa84174", decimals: 6 }
+    ]
+  },
+  {
+    reseau: "Arbitrum One",
+    rpc: ["https://arbitrum-one-rpc.publicnode.com", "https://arbitrum.llamarpc.com", "https://arb1.arbitrum.io/rpc"],
+    tokens: [
+      { symbole: "USDT", nom: "Tether USD (Arbitrum)", contrat: "0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9", decimals: 6 },
+      { symbole: "USDC", nom: "USD Coin (Arbitrum)", contrat: "0xaf88d065e77c8cC2239327C5EDb3A432268e5831", decimals: 6 }
+    ]
+  }
 ];
+async function rpcTokenBalance(endpoints, tokenAddress, walletAddress) {
+  const paddedWallet = walletAddress.toLowerCase().replace(/^0x/, "").padStart(64, "0");
+  const callData = "0x70a08231" + paddedWallet;
+  const errors = [];
+  for (const endpoint of endpoints) {
+    try {
+      const response = await fetch(endpoint, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "eth_call", params: [{ to: tokenAddress, data: callData }, "latest"] }),
+        signal: AbortSignal.timeout(6000)
+      });
+      if (!response.ok) throw new Error("HTTP " + response.status);
+      const payload = await response.json();
+      if (payload.error) throw new Error(payload.error.message || "Erreur RPC");
+      if (typeof payload.result !== "string" || !/^0x[0-9a-f]*$/i.test(payload.result)) throw new Error("Réponse RPC invalide");
+      return BigInt(payload.result || "0x0");
+    } catch (error) { errors.push(error.message); }
+  }
+  throw new Error(errors.slice(0, 2).join(" ; ") || "RPC indisponible");
+}
 async function walletTokenSnapshot(env) {
   const address = PUBLIC_WALLETS.evm;
   const checkedAt = new Date().toISOString();
-  const results = await Promise.all(TOKEN_EXPLORERS.map(async network => {
-    try {
-      const response = await fetch(network.base + "/api/v2/addresses/" + address + "/token-balances", {
-        headers: { "accept": "application/json" },
-        signal: AbortSignal.timeout(9000)
-      });
-      if (!response.ok) throw new Error("Explorateur HTTP " + response.status);
-      const payload = await response.json();
-      if (!Array.isArray(payload)) throw new Error("Format de jetons inattendu");
-      const tokens = payload.map(row => {
-        const token = row.token || {};
-        const decimals = Number(token.decimals);
-        const raw = String(row.value ?? "0");
-        if (!Number.isInteger(decimals) || decimals < 0 || decimals > 36 || !/^\d+$/.test(raw)) return null;
-        const amount = Number(raw) / Math.pow(10, decimals);
-        if (!Number.isFinite(amount) || amount <= 0) return null;
-        const rate = token.exchange_rate == null ? null : Number(token.exchange_rate);
-        return {
-          reseau: network.reseau,
-          symbole: String(token.symbol || "TOKEN").slice(0, 24),
-          nom: String(token.name || "Jeton non identifié").slice(0, 80),
-          contrat: String(token.address?.hash || "").slice(0, 100),
-          solde: amount,
-          valeur_usd: Number.isFinite(rate) ? amount * rate : null,
-          verifie: token.is_verified === true
+  const results = await Promise.all(TOKEN_NETWORKS.map(async network => {
+    const tokens = [];
+    const errors = [];
+    let rpcAvailable = false;
+    for (const token of network.tokens) {
+      try {
+        const raw = await rpcTokenBalance(network.rpc, token.contrat, address);
+        rpcAvailable = true;
+        const amount = Number(raw) / Math.pow(10, token.decimals);
+        if (!Number.isFinite(amount) || amount <= 0) continue;
+        const item = {
+          reseau: network.reseau, symbole: token.symbole, nom: token.nom,
+          contrat: token.contrat, solde: amount, valeur_usd: null,
+          verifie: true, source: "RPC direct · contrat de jeton connu"
         };
-      }).filter(Boolean).sort((a, b) => (b.valeur_usd || 0) - (a.valeur_usd || 0)).slice(0, 100);
-      if (env.DB) {
-        for (const token of tokens) {
-          if (!token.contrat) continue;
+        tokens.push(item);
+        if (env.DB) {
           await env.DB.prepare("INSERT INTO wallet_token_snapshots (network, token_contract, token_symbol, token_name, balance, usd_value, source, checked_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
-            .bind(token.reseau, token.contrat.toLowerCase(), token.symbole, token.nom, String(token.solde), token.valeur_usd, "Blockscout", checkedAt).run();
+            .bind(item.reseau, item.contrat.toLowerCase(), item.symbole, item.nom, String(item.solde), null, "RPC direct", checkedAt).run();
         }
-      }
-      return { reseau: network.reseau, statut: "OK", nombre_jetons: tokens.length, jetons: tokens, source: "Blockscout" };
-    } catch (error) {
-      return { reseau: network.reseau, statut: "INDISPONIBLE", jetons: [], detail: error.message };
+      } catch (error) { errors.push(token.symbole + ": " + error.message); }
     }
+    const status = rpcAvailable || errors.length < network.tokens.length ? "OK" : "INDISPONIBLE";
+    return {
+      reseau: network.reseau, statut: status, nombre_jetons: tokens.length,
+      jetons: tokens,
+      source: "RPC public · lecture eth_call",
+      detail: status === "INDISPONIBLE" ? errors.slice(0, 2).join(" ; ") : (tokens.length ? "Contrats connus vérifiés sur la blockchain." : "Aucun solde positif parmi les contrats surveillés. Les autres jetons ne sont pas inclus.")
+    };
   }));
-  return { horodatage_utc: checkedAt, reseaux: results, total_jetons_detectes: results.reduce((n, x) => n + x.jetons.length, 0), note: "Lecture publique uniquement. Les jetons non listés par l'explorateur, les NFT et les réseaux non pris en charge peuvent manquer." };
+  return {
+    horodatage_utc: checkedAt, reseaux: results,
+    total_jetons_detectes: results.reduce((n, x) => n + x.jetons.length, 0),
+    note: "Lecture publique uniquement. Surveillance ciblée des contrats USDT, USDC, USDC.e et DAI indiqués. Les autres ERC-20/BEP-20, NFT et réseaux non listés peuvent manquer. Les noms et contrats sont une liste de surveillance, pas une garantie de valeur."
+  };
 }
 
 async function readBody(request) {
