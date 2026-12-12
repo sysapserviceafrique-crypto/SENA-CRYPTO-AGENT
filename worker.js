@@ -1,5 +1,5 @@
 const MODEL = "nvidia/nemotron-3-ultra-550b-a55b:free";
-const VERSION = "2.9.0";
+const VERSION = "2.10.0";
 const AGENTS = [
   { id: "SPOTTER", role: "Surveiller les marchés, détecter les variations inhabituelles et signaler les actifs à examiner." },
   { id: "ANALYSTE", role: "Interpréter les données disponibles, distinguer faits et hypothèses et expliquer les tendances." },
@@ -162,7 +162,7 @@ async function discoverBinanceCampaigns(env) {
       .bind(item.id, "Binance", item.title, classification.country, classification.requirements, classification.deposit, "Frais, retrait et durée de validité à vérifier", classification.status, item.official_url, item.source_url, now, now).run();
     saved++;
     const checks = [
-      ["country", "Vérifier que la Côte d’Ivoire est admise"],
+      ["country", "Vérifier que la campagne est ouverte aux résidents de Côte d’Ivoire, y compris les campagnes internationales"],
       ["terms", "Lire les conditions complètes et la période"],
       ["zero-cost", "Confirmer zéro dépôt, achat, trading ou blocage de fonds"]
     ];
@@ -213,10 +213,10 @@ async function reviewPendingCampaigns(env) {
       if (pageText.length < 250) throw new Error("Contenu officiel trop court pour vérifier les conditions.");
       const agent = AGENTS.find(x => x.id === "RECOMPENSES");
       const prompt = [
-        "Analyse cette annonce officielle pour une personne résidant en Côte d'Ivoire.",
+        "Analyse cette annonce officielle pour une personne résidant en Côte d'Ivoire, mais recherche les campagnes à portée MONDIALE : ne limite jamais la recherche aux campagnes ivoiriennes. Une campagne mondiale ou ouverte à plusieurs pays peut être retenue même si elle est annoncée depuis l’Europe, l’Asie ou une autre région, à condition que les résidents de Côte d’Ivoire puissent légalement participer. Une campagne réservée aux résidents/citoyens d’un pays ou territoire précis (ex. résidents de l’UE uniquement) n’est pas admissible si l’utilisateur n’y réside pas.",
         "Réponds UNIQUEMENT par un objet JSON valide, sans markdown, avec les champs :",
-        '{"status":"ELIGIBLE_SANS_DEPOT|EXCLUE_TRADING|EXCLUE_ACHAT|EXCLUE_DEPOT|EXCLUE_BLOCAGE|NON_ELIGIBLE_COMPTE_EXISTANT|A_VERIFIER","country":"CONFIRMEE|REFUSEE|INCONNUE","deposit":"NON|OUI|INCONNU","trading":"NON|OUI|INCONNU","purchase":"NON|OUI|INCONNU","locking":"NON|OUI|INCONNU","kyc":"OUI|NON|INCONNU","human_action":"OUI|NON|INCONNU","reason":"explication française courte","evidence":"court extrait exact de la page ou INSUFFISANT"}',
-        "Règles : ne déduis jamais l'admission de la Côte d'Ivoire si le texte ne le dit pas explicitement. Toute inconnue implique A_VERIFIER. Exclure toute campagne exigeant dépôt, achat, trading, frais ou blocage de fonds. Ne considère jamais un quiz ou une tâche comme déjà effectué. N'invente aucun fait.",
+        '{"status":"ELIGIBLE_SANS_DEPOT|EXCLUE_TRADING|EXCLUE_ACHAT|EXCLUE_DEPOT|EXCLUE_BLOCAGE|NON_ELIGIBLE_COMPTE_EXISTANT|A_VERIFIER","country":"OUVERTE_INTERNATIONAL|COTE_IVOIRE_ADMISE|REFUSEE|RESTREINTE_AUTRE_PAYS|INCONNUE","deposit":"NON|OUI|INCONNU","trading":"NON|OUI|INCONNU","purchase":"NON|OUI|INCONNU","locking":"NON|OUI|INCONNU","kyc":"OUI|NON|INCONNU","human_action":"OUI|NON|INCONNU","reason":"explication française courte","evidence":"court extrait exact de la page ou INSUFFISANT"}',
+        "Règles : accepte les campagnes explicitement mondiales ou ouvertes à plusieurs pays, même si elles sont annoncées depuis l’Europe ou ailleurs, si aucun texte ne réserve la participation à une résidence/citoyenneté étrangère et si les résidents de Côte d’Ivoire ne sont pas exclus. Si une résidence étrangère précise est obligatoire (ex. UE uniquement), classe RESTREINTE_AUTRE_PAYS et exclue pour cet utilisateur. Ne suppose jamais qu’une campagne est mondiale si le texte est ambigu : toute inconnue implique A_VERIFIER. Exclure toute campagne exigeant dépôt, achat, trading, frais ou blocage de fonds. Ne considère jamais un quiz ou une tâche comme déjà effectué. N'invente aucun fait.",
         "Titre : " + campaign.title,
         "URL : " + campaign.official_url,
         "CONTENU OFFICIEL : " + pageText
@@ -227,9 +227,9 @@ async function reviewPendingCampaigns(env) {
       const result = JSON.parse(match[0]);
       const allowed = ["ELIGIBLE_SANS_DEPOT","EXCLUE_TRADING","EXCLUE_ACHAT","EXCLUE_DEPOT","EXCLUE_BLOCAGE","NON_ELIGIBLE_COMPTE_EXISTANT","A_VERIFIER"];
       const status = allowed.includes(result.status) ? result.status : "A_VERIFIER";
-      const country = ["CONFIRMEE","REFUSEE","INCONNUE"].includes(result.country) ? result.country : "INCONNUE";
+      const country = ["OUVERTE_INTERNATIONAL","COTE_IVOIRE_ADMISE","REFUSEE","RESTREINTE_AUTRE_PAYS","INCONNUE"].includes(result.country) ? result.country : "INCONNUE";
       const unknown = country === "INCONNUE" || result.deposit === "INCONNU" || result.trading === "INCONNU" || result.purchase === "INCONNU" || result.locking === "INCONNU";
-      const safeStatus = status === "ELIGIBLE_SANS_DEPOT" && !unknown && country === "CONFIRMEE" &&
+      const safeStatus = status === "ELIGIBLE_SANS_DEPOT" && !unknown && (country === "OUVERTE_INTERNATIONAL" || country === "COTE_IVOIRE_ADMISE") &&
         result.deposit === "NON" && result.trading === "NON" && result.purchase === "NON" && result.locking === "NON"
         ? "ELIGIBLE_SANS_DEPOT" : (status.startsWith("EXCLUE_") || status === "NON_ELIGIBLE_COMPTE_EXISTANT" ? status : "A_VERIFIER");
       const reason = String(result.reason || "Conditions à vérifier").slice(0, 900);
@@ -237,7 +237,7 @@ async function reviewPendingCampaigns(env) {
       const requirements = reason + " · Preuve relevée : " + evidence;
       const deposit = "Dépôt: " + (result.deposit || "INCONNU") + " ; trading: " + (result.trading || "INCONNU") + " ; achat: " + (result.purchase || "INCONNU") + " ; blocage: " + (result.locking || "INCONNU");
       await env.DB.prepare("UPDATE reward_campaigns SET status = ?, eligibility_country = ?, requirements = ?, deposit_required = ?, fee_notes = ?, last_verified_at = ? WHERE id = ?")
-        .bind(safeStatus, country === "CONFIRMEE" ? "Côte d'Ivoire : confirmée par le texte officiel" : country === "REFUSEE" ? "Côte d'Ivoire : refusée par le texte officiel" : "Côte d'Ivoire : non confirmée", requirements, deposit, "Analyse IA du texte officiel ; vérifier toute ambiguïté avant participation.", now, campaign.id).run();
+        .bind(safeStatus, country === "OUVERTE_INTERNATIONAL" ? "Campagne ouverte à l’international selon le texte officiel" : country === "COTE_IVOIRE_ADMISE" ? "Côte d’Ivoire admise selon le texte officiel" : country === "REFUSEE" ? "Côte d’Ivoire exclue par le texte officiel" : country === "RESTREINTE_AUTRE_PAYS" ? "Réservée à un autre pays/région — non admissible" : "Portée géographique non confirmée", requirements, deposit, "Analyse IA du texte officiel ; vérifier toute ambiguïté avant participation.", now, campaign.id).run();
       const checks = [
         ["country", "Vérifier l'admission de la Côte d'Ivoire", country === "CONFIRMEE" ? "CONFIRME" : "A_VERIFIER"],
         ["costs", "Vérifier zéro dépôt, achat, trading et blocage", safeStatus === "ELIGIBLE_SANS_DEPOT" ? "CONFIRME" : safeStatus.startsWith("EXCLUE_") ? "EXCLU" : "A_VERIFIER"],
@@ -687,9 +687,9 @@ export default {
         const result = await env.DB.prepare("SELECT id, platform, title, reward_asset, reward_amount, eligibility_country, start_at, end_at, requirements, deposit_required, fee_notes, status, official_url, source_url, last_verified_at FROM reward_campaigns ORDER BY last_verified_at DESC LIMIT 100").all();
         return json({
           statut: "OK",
-          pays_cible: "Côte d'Ivoire",
+          pays_cible: "International — utilisateur résident en Côte d’Ivoire",
           campagnes: result.results || [],
-          note: "Une campagne listée comme A_VERIFIER n'est pas une confirmation d'éligibilité. Vérifie les conditions dans le compte officiel avant toute participation."
+          note: "Recherche internationale : campagnes mondiales et multi-pays acceptées si le résident ivoirien est éligible. Les campagnes réservées à la résidence/citoyenneté d’un autre pays sont exclues. A_VERIFIER ne confirme jamais l’éligibilité."
         });
       }
       if (path === "/v2/history") {
