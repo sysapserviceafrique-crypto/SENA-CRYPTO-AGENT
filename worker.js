@@ -1,5 +1,5 @@
 const MODEL = "nvidia/nemotron-3-ultra-550b-a55b:free";
-const VERSION = "2.7.0";
+const VERSION = "2.7.1";
 const AGENTS = [
   { id: "SPOTTER", role: "Surveiller les marchés, détecter les variations inhabituelles et signaler les actifs à examiner." },
   { id: "ANALYSTE", role: "Interpréter les données disponibles, distinguer faits et hypothèses et expliquer les tendances." },
@@ -158,7 +158,7 @@ async function discoverBinanceCampaigns(env) {
   for (const item of [...found.values()].slice(0,60)) {
     const classification = classifyCampaign(item.title);
     classificationCounts[classification.status] = (classificationCounts[classification.status] || 0) + 1;
-    await env.DB.prepare("INSERT INTO reward_campaigns (id, platform, title, reward_asset, reward_amount, eligibility_country, start_at, end_at, requirements, deposit_required, fee_notes, status, official_url, source_url, last_verified_at, created_at) VALUES (?, ?, ?, NULL, NULL, ?, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET title=excluded.title, official_url=excluded.official_url, source_url=excluded.source_url, last_verified_at=excluded.last_verified_at")
+    await env.DB.prepare("INSERT INTO reward_campaigns (id, platform, title, reward_asset, reward_amount, eligibility_country, start_at, end_at, requirements, deposit_required, fee_notes, status, official_url, source_url, last_verified_at, created_at) VALUES (?, ?, ?, NULL, NULL, ?, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET title=excluded.title, eligibility_country=excluded.eligibility_country, requirements=excluded.requirements, deposit_required=excluded.deposit_required, status=excluded.status, official_url=excluded.official_url, source_url=excluded.source_url, last_verified_at=excluded.last_verified_at")
       .bind(item.id, "Binance", item.title, classification.country, classification.requirements, classification.deposit, "Frais, retrait et durée de validité à vérifier", classification.status, item.official_url, item.source_url, now, now).run();
     saved++;
     const checks = [
@@ -170,6 +170,9 @@ async function discoverBinanceCampaigns(env) {
       const taskStatus = classification.status === "A_VERIFIER" ? "A_VERIFIER" : "NON_REQUISE";
       await env.DB.prepare("INSERT OR IGNORE INTO reward_tasks (id, campaign_id, task_name, task_type, status, requires_user, official_url, evidence_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)")
         .bind(item.id + "-check-" + suffix, item.id, taskName, "VERIFICATION", taskStatus, taskStatus === "A_VERIFIER" ? 1 : 0, item.official_url, now, now).run();
+    }
+    if (classification.status !== "A_VERIFIER") {
+      await env.DB.prepare("UPDATE reward_tasks SET status = 'NON_REQUISE', requires_user = 0, updated_at = ? WHERE campaign_id = ? AND status IN ('A_VERIFIER','EN_ATTENTE')").bind(now, item.id).run();
     }
   }
   return { sources: sourceResults, annonces_pertinentes_detectees: found.size, campagnes_enregistrees_ou_actualisees: saved, classifications_automatiques: classificationCounts, verifie_le: now, statut: "DETECTION_AUTOMATIQUE_A_CONFIRMER", note: "Une annonce détectée ne prouve ni l'éligibilité en Côte d'Ivoire, ni l'absence de dépôt, ni l'ouverture de la campagne. Les offres exigeant achat, trading ou blocage de fonds restent à écarter selon la préférence sans dépôt." };
