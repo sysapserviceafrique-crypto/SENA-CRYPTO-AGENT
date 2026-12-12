@@ -156,7 +156,7 @@ export default {
         agents: AGENTS.map(a => a.id),
         mode: "SIMULATION",
         trading_reel: false,
-        routes_v2: ["/v2/status", "/v2/agents", "/v2/market", "/v2/agent/SPOTTER", "/v2/analyze", "/v2/simulate", "/v2/history"],
+        routes_v2: ["/v2/status", "/v2/agents", "/v2/market", "/v2/agent/SPOTTER", "/v2/analyze", "/v2/simulate", "/v2/simulate-demo", "/v2/history"],
         note: "La V2 calcule des simulations. L'historique durable nécessite la connexion d'une base Cloudflare D1."
       });
       if (path === "/status" || path === "/v2/status") return json({
@@ -179,6 +179,20 @@ export default {
       if (path === "/test") {
         const answer = await askAI(env, AGENTS[0], "Confirme en deux phrases que le système est connecté et fonctionne exclusivement en simulation.");
         return json({ connexion: "REUSSIE", modele: MODEL, reponse_ia: answer, trading_reel: false });
+      }
+      if (path === "/v2/simulate-demo" && request.method === "GET") {
+        const input = {
+          actif: "BTC_TEST",
+          capital_usd: 1000,
+          allocation_pct: 10,
+          prix_entree: 60000,
+          prix_sortie: 63000,
+          frais_pct: 0.1,
+          slippage_pct: 0.1
+        };
+        const result = simulate(input);
+        const persistence = await saveSimulation(env, result);
+        return json({ ...result, stockage: persistence, demonstration: true, mode: "SIMULATION" });
       }
       if (path === "/v2/simulate" && request.method === "POST") {
         const input = await readBody(request);
