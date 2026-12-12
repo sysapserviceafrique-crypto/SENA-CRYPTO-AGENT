@@ -1,10 +1,10 @@
 const MODEL = "nvidia/nemotron-3-ultra-550b-a55b:free";
-const VERSION = "2.0.0";
+const VERSION = "2.1.0";
 const AGENTS = [
   { id: "SPOTTER", role: "Surveiller les marchés, détecter les variations inhabituelles et signaler les actifs à examiner." },
   { id: "ANALYSTE", role: "Interpréter les données disponibles, distinguer faits et hypothèses et expliquer les tendances." },
   { id: "RISQUE", role: "Évaluer volatilité, liquidité, concentration et scénarios de perte sans donner d'ordre." },
-  { id: "RECOMPENSES", role: "Aider à rechercher des programmes de récompenses gratuits, identifier les signaux d'arnaque et préciser ce qui n'a pas été vérifié en direct." },
+  { id: "RECOMPENSES", role: "Analyser le registre de campagnes vérifiées, contrôler les conditions, les dates, les restrictions géographiques, les dépôts et les frais. Ne jamais prétendre avoir participé ou reçu une récompense sans preuve." },
   { id: "SIMULATEUR", role: "Calculer des scénarios fictifs à partir des paramètres fournis. Ne jamais exécuter de transaction réelle." }
 ];
 const cors = {
@@ -162,6 +162,7 @@ const DASHBOARD_HTML = `<!doctype html>
 <div class="card agent"><b>RECOMPENSES</b><span class="muted">Aide à repérer les récompenses gratuites et les arnaques.</span></div>
 <div class="card agent"><b>SIMULATEUR</b><span class="muted">Teste des scénarios fictifs, sans transaction réelle.</span></div>
 </section>
+<section class="card" style="margin-top:14px"><div class="row" style="justify-content:space-between"><h2>Campagnes de récompenses</h2><button class="secondary" id="refresh-rewards">Actualiser</button></div><p>Campagnes recensées et conditions à contrôler. Aucune inscription automatique ni récompense garantie.</p><div id="rewards-list" class="muted">Chargement…</div></section>
 <section class="card"><div class="row" style="justify-content:space-between"><h2>Marché crypto</h2><button class="secondary" id="refresh-market">Actualiser</button></div><div id="market-list" class="muted">Chargement des données…</div></section>
 <section class="card" style="margin-top:14px"><h2>Analyse coordonnée des cinq agents</h2><p>Pose une question. Les agents partageront le même instantané de marché disponible.</p><label for="question">Ta question</label><input id="question" value="Fais un bilan du marché actuel et indique les principaux risques." maxlength="2000"><button id="analyze">Lancer l'analyse</button><pre id="analysis-result">Aucune analyse lancée.</pre></section>
 <section class="card" style="margin-top:14px"><h2>Simulateur fictif</h2><div class="grid">
@@ -177,11 +178,12 @@ async function api(path,options){const r=await fetch(path,options);const d=await
 function money(v){return Number(v).toLocaleString("fr-FR",{maximumFractionDigits:6})}
 async function loadStatus(){try{const d=await api("/v2/status");$("status").textContent="Système actif";$("system").textContent=d.statut;$("model").textContent=d.modele_ia+" · D1 : "+d.base_donnees}catch(e){$("status").textContent="Connexion à vérifier";$("system").textContent=e.message}}
 async function loadMarket(){const box=$("market-list");box.textContent="Chargement…";try{const d=await api("/v2/market");$("market-time").textContent="Données reçues : "+new Date(d.horodatage_utc).toLocaleString("fr-FR");box.innerHTML="<div class='grid'>"+d.donnees.map(a=>"<div class='card'><b>"+a.symbole+" · "+a.actif+"</b><div class='stat'>$"+money(a.prix_usd)+"</div><span class='muted'>24 h : "+(a.variation_24h_pct===null?"n/d":a.variation_24h_pct+" %")+"</span></div>").join("")+"</div>"}catch(e){box.textContent="Données indisponibles : "+e.message}}
+async function loadRewards(){const box=$("rewards-list");box.textContent="Chargement…";try{const d=await api("/v2/rewards");box.textContent="";if(!d.campagnes||!d.campagnes.length){box.textContent="Aucune campagne enregistrée.";return}for(const x of d.campagnes){const card=document.createElement("div");card.className="card";card.style.margin="10px 0";const title=document.createElement("b");title.textContent=x.platform+" · "+x.title;const status=document.createElement("div");status.className="pill";status.textContent=x.status;const reward=document.createElement("p");reward.textContent="Récompense annoncée : "+(x.reward_amount||"à confirmer")+" "+(x.reward_asset||"");const eligibility=document.createElement("p");eligibility.textContent="Éligibilité : "+x.eligibility_country;const req=document.createElement("p");req.textContent="Conditions : "+x.requirements;const costs=document.createElement("p");costs.textContent="Dépôt : "+x.deposit_required+" · Frais : "+(x.fee_notes||"à vérifier");const link=document.createElement("a");link.href=x.official_url;link.target="_blank";link.rel="noopener noreferrer";link.textContent="Consulter l’annonce officielle";link.style.color="#31d18a";const verified=document.createElement("small");verified.className="muted";verified.textContent="Dernière vérification du registre : "+x.last_verified_at;card.append(title,status,reward,eligibility,req,costs,link,document.createElement("br"),verified);box.append(card)}}catch(e){box.textContent="Campagnes indisponibles : "+e.message}}
 async function loadHistory(){try{const d=await api("/v2/history");$("history-count").textContent=d.simulations.length;$("history-list").innerHTML=d.simulations.length?d.simulations.map(s=>"<div class='row' style='justify-content:space-between;border-bottom:1px solid #24483b;padding:9px 0'><span><b>"+s.actif+"</b><br><small class='muted'>"+new Date(s.created_at).toLocaleString("fr-FR")+"</small></span><span>"+money(s.resultat_net_usd)+" USD<br><small class='muted'>"+s.rendement_pct+" %</small></span></div>").join(""):"Aucune simulation enregistrée."}catch(e){$("history-list").textContent=e.message}}
 $("refresh-market").onclick=loadMarket;$("refresh-history").onclick=loadHistory;
 $("analyze").onclick=async()=>{const b=$("analyze");b.disabled=true;$("analysis-result").textContent="Les cinq agents travaillent…";try{const d=await api("/v2/analyze",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({question:$("question").value})});$("analysis-result").textContent=d.resultats.map(x=>"AGENT "+x.agent+" · "+x.statut+String.fromCharCode(10)+(x.reponse||x.erreur)).join(String.fromCharCode(10)+String.fromCharCode(10))}catch(e){$("analysis-result").textContent="Erreur : "+e.message}finally{b.disabled=false}};
 $("simulate").onclick=async()=>{const b=$("simulate");b.disabled=true;$("simulation-result").textContent="Calcul en cours…";try{const d=await api("/v2/simulate",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({actif:$("asset").value,capital_usd:Number($("capital").value),allocation_pct:Number($("allocation").value),prix_entree:Number($("entry").value),prix_sortie:Number($("exit").value),frais_pct:Number($("fees").value),slippage_pct:0.1})});$("simulation-result").textContent=JSON.stringify(d,null,2);loadHistory()}catch(e){$("simulation-result").textContent="Erreur : "+e.message}finally{b.disabled=false}};
-loadStatus();loadMarket();loadHistory();
+$("refresh-rewards").onclick=loadRewards;loadStatus();loadMarket();loadHistory();loadRewards();
 </script></body></html>`;
 
 export default {
@@ -200,7 +202,7 @@ export default {
         agents: AGENTS.map(a => a.id),
         mode: "SIMULATION",
         trading_reel: false,
-        routes_v2: ["/v2/status", "/v2/agents", "/v2/market", "/v2/agent/SPOTTER", "/v2/analyze", "/v2/simulate", "/v2/simulate-demo", "/v2/history"],
+        routes_v2: ["/v2/status", "/v2/agents", "/v2/market", "/v2/agent/SPOTTER", "/v2/analyze", "/v2/simulate", "/v2/simulate-demo", "/v2/history", "/v2/rewards"],
         note: "La V2 calcule des simulations. L'historique durable nécessite la connexion d'une base Cloudflare D1."
       });
       if (path === "/status" || path === "/v2/status") return json({
@@ -243,6 +245,16 @@ export default {
         const result = simulate(input);
         const persistence = await saveSimulation(env, result);
         return json({ ...result, stockage: persistence, mode: "SIMULATION" });
+      }
+      if (path === "/v2/rewards" && request.method === "GET") {
+        if (!env.DB) return json({ statut: "BASE_NON_CONNECTEE", campagnes: [], message: "La base D1 n'est pas liée." });
+        const result = await env.DB.prepare("SELECT id, platform, title, reward_asset, reward_amount, eligibility_country, start_at, end_at, requirements, deposit_required, fee_notes, status, official_url, source_url, last_verified_at FROM reward_campaigns ORDER BY last_verified_at DESC LIMIT 100").all();
+        return json({
+          statut: "OK",
+          pays_cible: "Côte d'Ivoire",
+          campagnes: result.results || [],
+          note: "Une campagne listée comme A_VERIFIER n'est pas une confirmation d'éligibilité. Vérifie les conditions dans le compte officiel avant toute participation."
+        });
       }
       if (path === "/v2/history") {
         if (!env.DB) return json({ statut: "BASE_NON_CONNECTEE", simulations: [], message: "Les calculs fonctionnent, mais l'historique durable sera disponible après connexion de Cloudflare D1.", trading_reel: false });
