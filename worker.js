@@ -1,5 +1,5 @@
 const MODEL = "nvidia/nemotron-3-ultra-550b-a55b:free";
-const VERSION = "2.8.1";
+const VERSION = "2.9.0";
 const AGENTS = [
   { id: "SPOTTER", role: "Surveiller les marchés, détecter les variations inhabituelles et signaler les actifs à examiner." },
   { id: "ANALYSTE", role: "Interpréter les données disponibles, distinguer faits et hypothèses et expliquer les tendances." },
@@ -249,6 +249,9 @@ async function reviewPendingCampaigns(env) {
       }
       reviewed.push({ campaign_id: campaign.id, status: safeStatus, country, preuve: evidence });
     } catch (error) {
+      const reason = ("Échec de vérification automatique : " + String(error.message || error)).slice(0, 900);
+      await env.DB.prepare("UPDATE reward_campaigns SET requirements = ?, fee_notes = ?, last_verified_at = ? WHERE id = ?")
+        .bind(reason, "Nouvel essai prévu au prochain cycle automatique ; aucune éligibilité confirmée.", now, campaign.id).run().catch(() => {});
       reviewed.push({ campaign_id: campaign.id, status: "A_VERIFIER", erreur: error.message });
     }
   }
@@ -513,6 +516,7 @@ const DASHBOARD_HTML = `<!doctype html>
 <div class="card"><div class="muted">Source de marché</div><div class="stat">CoinLore</div><div class="muted" id="market-time">En attente de données</div></div>
 <div class="card"><div class="muted">Historique</div><div class="stat" id="history-count">—</div><div class="muted">Simulations enregistrées dans D1</div></div>
 </section>
+<h2>Derniers cycles automatiques</h2><section class="card"><div class="row"><button class="secondary" id="refresh-runs">Actualiser les exécutions</button></div><div id="agent-runs" class="muted">Lecture des dernières exécutions…</div></section>
 <h2>Les cinq agents</h2><section class="grid">
 <div class="card agent"><b>SPOTTER</b><span class="muted">Repère les variations et actifs à surveiller.</span></div>
 <div class="card agent"><b>ANALYSTE</b><span class="muted">Interprète les données et explique les tendances.</span></div>
@@ -534,6 +538,7 @@ const DASHBOARD_HTML = `<!doctype html>
 const $=id=>document.getElementById(id);
 async function api(path,options={}){const controller=new AbortController();const timer=setTimeout(()=>controller.abort(),25000);try{const r=await fetch(path,{...options,signal:controller.signal});const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.erreur||"Erreur HTTP "+r.status);return d}catch(e){if(e.name==="AbortError")throw new Error("Délai dépassé : le serveur ne répond pas. Réessaie.");throw e}finally{clearTimeout(timer)}}
 function money(v){return Number(v).toLocaleString("fr-FR",{maximumFractionDigits:6})}
+async function loadAgentRuns(){const box=$("agent-runs");box.textContent="Chargement…";try{const d=await api("/v2/agent-runs");box.textContent="";if(!d.executions.length){box.textContent="Aucun cycle enregistré pour le moment.";return}for(const x of d.executions){const row=document.createElement("div");row.className="card";row.style.margin="8px 0";const title=document.createElement("b");title.textContent=x.run_type+" · "+x.status;const time=document.createElement("p");time.textContent="Début : "+new Date(x.started_at).toLocaleString("fr-FR")+" · Fin : "+new Date(x.finished_at).toLocaleString("fr-FR");const summary=document.createElement("p");const disc=x.details.discovery||{};const rev=x.details.review||{};summary.textContent="Annonces enregistrées : "+(disc.campagnes_enregistrees_ou_actualisees??"n/d")+" · Campagnes analysées : "+(rev.campagnes_analysees??"n/d")+(disc.erreur?" · Détection : "+disc.erreur:"")+(rev.erreur?" · Analyse : "+rev.erreur:"");row.append(title,time,summary);box.append(row)}}catch(e){box.textContent="Historique des cycles indisponible : "+e.message}}
 async function loadStatus(){try{const d=await api("/v2/status");$("status").textContent="Système actif";$("system").textContent=d.statut;$("model").textContent=d.modele_ia+" · D1 : "+d.base_donnees}catch(e){$("status").textContent="Connexion à vérifier";$("system").textContent=e.message}}
 async function loadWallet(){const box=$("wallet-list");box.textContent="Lecture des soldes…";try{const d=await api("/v2/wallet");box.innerHTML="<div class='grid'>"+d.soldes.map(x=>"<div class='card'><b>"+x.reseau+" · "+(x.actif||"—")+"</b><div class='stat'>"+(x.statut==="OK"?Number(x.solde).toLocaleString("fr-FR",{maximumFractionDigits:8})+" "+x.actif:"Indisponible")+"</div><span class='muted'>"+x.statut+(x.evolution?" · "+x.evolution:"")+(x.variation_depuis_controle_precedent!==undefined?" · Δ "+Number(x.variation_depuis_controle_precedent).toLocaleString("fr-FR",{maximumFractionDigits:8}):"")+(x.detail?" · "+x.detail:"")+"</span></div>").join("")+"</div>";const tokenBox=$("wallet-token-list");tokenBox.textContent="";let tokenCount=0;for(const network of (d.jetons?.reseaux||[])){const heading=document.createElement("h4");heading.textContent=network.reseau+" · "+network.statut;tokenBox.append(heading);if(network.statut!=="OK"){const err=document.createElement("p");err.textContent=network.detail||"Données indisponibles";tokenBox.append(err);continue}for(const token of network.jetons||[]){tokenCount++;const row=document.createElement("div");row.className="row";row.style.cssText="justify-content:space-between;border-bottom:1px solid #24483b;padding:8px 0";const name=document.createElement("span");name.textContent=token.symbole+" · "+token.nom+(token.verifie?" ✓":"");const amount=document.createElement("span");amount.textContent=Number(token.solde).toLocaleString("fr-FR",{maximumFractionDigits:8})+(token.valeur_usd!==null?" · $"+Number(token.valeur_usd).toLocaleString("fr-FR",{maximumFractionDigits:2}):"");row.append(name,amount);tokenBox.append(row)}}if(!tokenCount){tokenBox.append(document.createTextNode("Aucun jeton positif détecté sur les explorateurs consultés."))}const report={mise_a_jour:new Date(d.horodatage_utc).toLocaleString("fr-FR"),securite:d.securite,adresses:d.adresses,soldes:d.soldes,jetons:d.jetons};$("wallet-meta").textContent=JSON.stringify(report,null,2)}catch(e){box.textContent="Suivi indisponible : "+e.message;$("wallet-meta").textContent="Erreur de lecture : "+e.message}}
 async function loadMarket(){const box=$("market-list");box.textContent="Chargement…";try{const d=await api("/v2/market");$("market-time").textContent="Données reçues : "+new Date(d.horodatage_utc).toLocaleString("fr-FR");box.innerHTML="<div class='grid'>"+d.donnees.map(a=>"<div class='card'><b>"+a.symbole+" · "+a.actif+"</b><div class='stat'>$"+money(a.prix_usd)+"</div><span class='muted'>24 h : "+(a.variation_24h_pct===null?"n/d":a.variation_24h_pct+" %")+"</span></div>").join("")+"</div>"}catch(e){box.textContent="Données indisponibles : "+e.message}}
@@ -542,16 +547,33 @@ async function loadRewardTasks(){const box=$("reward-tasks");box.textContent="Ch
 async function loadHistory(){try{const d=await api("/v2/history");$("history-count").textContent=d.simulations.length;$("history-list").innerHTML=d.simulations.length?d.simulations.map(s=>"<div class='row' style='justify-content:space-between;border-bottom:1px solid #24483b;padding:9px 0'><span><b>"+s.actif+"</b><br><small class='muted'>"+new Date(s.created_at).toLocaleString("fr-FR")+"</small></span><span>"+money(s.resultat_net_usd)+" USD<br><small class='muted'>"+s.rendement_pct+" %</small></span></div>").join(""):"Aucune simulation enregistrée."}catch(e){$("history-list").textContent=e.message}}
 $("refresh-market").onclick=loadMarket;$("refresh-history").onclick=loadHistory;$("refresh-wallet").onclick=loadWallet;$("copy-wallet").onclick=async()=>{const text=$("wallet-meta").textContent;if(!text||text==="Lecture des réseaux compatibles…"){alert("Attends la fin de la lecture des soldes.");return}try{await navigator.clipboard.writeText(text);$("copy-wallet").textContent="Copié !"}catch(e){const range=document.createRange();range.selectNodeContents($("wallet-meta"));const selection=window.getSelection();selection.removeAllRanges();selection.addRange(range);$("wallet-meta").scrollIntoView({behavior:"smooth",block:"center"});alert("Résultat sélectionné. Fais Copier dans le menu du téléphone.")}};
 $("simulate").onclick=async()=>{const b=$("simulate");b.disabled=true;$("simulation-result").textContent="Calcul en cours…";try{const d=await api("/v2/simulate",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({actif:$("asset").value,capital_usd:Number($("capital").value),allocation_pct:Number($("allocation").value),prix_entree:Number($("entry").value),prix_sortie:Number($("exit").value),frais_pct:Number($("fees").value),slippage_pct:0.1})});$("simulation-result").textContent=JSON.stringify(d,null,2);loadHistory()}catch(e){$("simulation-result").textContent="Erreur : "+e.message}finally{b.disabled=false}};
-$("refresh-rewards").onclick=()=>{loadRewards();loadRewardTasks()};
+$("refresh-rewards").onclick=()=>{loadRewards();loadRewardTasks()};$("refresh-runs").onclick=loadAgentRuns;
 
-loadStatus();loadMarket();loadHistory();loadRewards();loadRewardTasks();loadWallet();if("serviceWorker" in navigator){window.addEventListener("load",()=>navigator.serviceWorker.register("/sw.js").catch(()=>{}));}
+loadStatus();loadMarket();loadHistory();loadRewards();loadRewardTasks();loadAgentRuns();loadWallet();if("serviceWorker" in navigator){window.addEventListener("load",()=>navigator.serviceWorker.register("/sw.js").catch(()=>{}));}
 </script></body></html>`;
+
+async function saveAgentRun(env, run) {
+  if (!env.DB) return;
+  await env.DB.prepare("INSERT INTO agent_runs (id, run_type, status, details_json, started_at, finished_at) VALUES (?, ?, ?, ?, ?, ?)")
+    .bind(crypto.randomUUID(), run.run_type, run.status, JSON.stringify(run.details || {}), run.started_at, run.finished_at).run();
+  await env.DB.prepare("DELETE FROM agent_runs WHERE id NOT IN (SELECT id FROM agent_runs ORDER BY finished_at DESC LIMIT 40)").run();
+}
 
 export default {
   async scheduled(controller, env, ctx) {
     ctx.waitUntil((async () => {
-      await discoverBinanceCampaigns(env);
-      await reviewPendingCampaigns(env);
+      const startedAt = new Date().toISOString();
+      const details = {};
+      let failures = 0;
+      try { details.discovery = await discoverBinanceCampaigns(env); }
+      catch (error) { failures++; details.discovery = { erreur: String(error.message || error) }; }
+      try { details.review = await reviewPendingCampaigns(env); }
+      catch (error) { failures++; details.review = { erreur: String(error.message || error) }; }
+      const finishedAt = new Date().toISOString();
+      const status = failures === 0 ? "TERMINE" : failures === 2 ? "ECHEC" : "PARTIEL";
+      try { await saveAgentRun(env, { run_type: "CYCLE_RECOMPENSES", status, details, started_at: startedAt, finished_at: finishedAt }); }
+      catch (error) { console.error(JSON.stringify({ mission: "ENREGISTREMENT_CYCLE", erreur: error.message, horodatage: finishedAt })); }
+      console.log(JSON.stringify({ mission: "CYCLE_RECOMPENSES", status, details, started_at: startedAt, finished_at: finishedAt }));
     })().catch(error => console.error(JSON.stringify({ mission: "CYCLE_RECOMPENSES", erreur: error.message, horodatage: new Date().toISOString() }))));
   },
   async fetch(request, env) {
@@ -653,6 +675,10 @@ export default {
           evenements: eventRows,
           note: "Les contrôles A_VERIFIER ne sont pas des tâches accomplies. Une récompense n'est comptée comme reçue qu'avec un événement confirmé et une preuve vérifiable."
         });
+      }
+      if (path === "/v2/agent-runs" && request.method === "GET") {
+        const result = await env.DB.prepare("SELECT id, run_type, status, details_json, started_at, finished_at FROM agent_runs ORDER BY finished_at DESC LIMIT 10").all();
+        return json({ executions: (result.results || []).map(x => ({ ...x, details: JSON.parse(x.details_json || "{}") })) });
       }
       if (path === "/v2/rewards" && request.method === "GET") {
         if (!env.DB) return json({ statut: "BASE_NON_CONNECTEE", campagnes: [], message: "La base D1 n'est pas liée." });
