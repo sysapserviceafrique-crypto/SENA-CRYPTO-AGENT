@@ -1,5 +1,5 @@
 const MODEL = "nvidia/nemotron-3-ultra-550b-a55b:free";
-const VERSION = "2.6.0";
+const VERSION = "2.6.1";
 const AGENTS = [
   { id: "SPOTTER", role: "Surveiller les marchés, détecter les variations inhabituelles et signaler les actifs à examiner." },
   { id: "ANALYSTE", role: "Interpréter les données disponibles, distinguer faits et hypothèses et expliquer les tendances." },
@@ -156,7 +156,7 @@ async function rpcBalance(network, endpoints, address) {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "eth_getBalance", params: [address, "latest"] }),
-        signal: AbortSignal.timeout(9000)
+        signal: AbortSignal.timeout(4000)
       });
       if (!response.ok) throw new Error("HTTP " + response.status);
       const data = await response.json();
@@ -182,7 +182,7 @@ async function walletSnapshot(env) {
     rpcBalance("Arbitrum One", ["https://arbitrum-one-rpc.publicnode.com", "https://arbitrum.llamarpc.com", "https://arb1.arbitrum.io/rpc"], address),
     (async () => {
       try {
-        const response = await fetch("https://mempool.space/api/address/" + PUBLIC_WALLETS.bitcoin);
+        const response = await fetch("https://mempool.space/api/address/" + PUBLIC_WALLETS.bitcoin, { signal: AbortSignal.timeout(5000) });
         if (!response.ok) throw new Error("HTTP " + response.status);
         const data = await response.json();
         const funded = Number(data.chain_stats?.funded_txo_sum || 0);
@@ -321,7 +321,7 @@ const DASHBOARD_HTML = `<!doctype html>
 </main><footer>SENA CRYPTO AGENT · Suivi public en lecture seule · Mode simulation · Aucune transaction réelle</footer>
 <script>
 const $=id=>document.getElementById(id);
-async function api(path,options){const r=await fetch(path,options);const d=await r.json();if(!r.ok)throw new Error(d.erreur||"Erreur HTTP "+r.status);return d}
+async function api(path,options={}){const controller=new AbortController();const timer=setTimeout(()=>controller.abort(),25000);try{const r=await fetch(path,{...options,signal:controller.signal});const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.erreur||"Erreur HTTP "+r.status);return d}catch(e){if(e.name==="AbortError")throw new Error("Délai dépassé : le serveur ne répond pas. Réessaie.");throw e}finally{clearTimeout(timer)}}
 function money(v){return Number(v).toLocaleString("fr-FR",{maximumFractionDigits:6})}
 async function loadStatus(){try{const d=await api("/v2/status");$("status").textContent="Système actif";$("system").textContent=d.statut;$("model").textContent=d.modele_ia+" · D1 : "+d.base_donnees}catch(e){$("status").textContent="Connexion à vérifier";$("system").textContent=e.message}}
 async function loadWallet(){const box=$("wallet-list");box.textContent="Lecture des soldes…";try{const d=await api("/v2/wallet");box.innerHTML="<div class='grid'>"+d.soldes.map(x=>"<div class='card'><b>"+x.reseau+" · "+(x.actif||"—")+"</b><div class='stat'>"+(x.statut==="OK"?Number(x.solde).toLocaleString("fr-FR",{maximumFractionDigits:8})+" "+x.actif:"Indisponible")+"</div><span class='muted'>"+x.statut+(x.evolution?" · "+x.evolution:"")+(x.variation_depuis_controle_precedent!==undefined?" · Δ "+Number(x.variation_depuis_controle_precedent).toLocaleString("fr-FR",{maximumFractionDigits:8}):"")+(x.detail?" · "+x.detail:"")+"</span></div>").join("")+"</div>";$("wallet-meta").textContent="Mise à jour : "+new Date(d.horodatage_utc).toLocaleString("fr-FR")+"\\n"+d.securite+"\\nAdresses : "+JSON.stringify(d.adresses,null,2)}catch(e){box.textContent="Suivi indisponible : "+e.message}}
