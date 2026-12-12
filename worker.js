@@ -179,7 +179,82 @@ async function discoverBinanceCampaigns(env) {
 }
 
 
-const PUBLIC_WALLETS = {
+
+async function reviewPendingCampaigns(env) {
+  if (!env.DB) throw new Error("Base D1 non connectée.");
+  const pending = await env.DB.prepare(
+    "SELECT id, title, official_url FROM reward_campaigns WHERE status = 'A_VERIFIER' ORDER BY last_verified_at DESC LIMIT 8"
+  ).all();
+  const reviewed = [];
+  for (const campaign of pending.results || []) {
+    const now = new Date().toISOString();
+    try {
+      const u = new URL(campaign.official_url);
+      if (u.protocol !== "https:" || !/(^|\\.)binance\\.com$/i.test(u.hostname)) {
+        throw new Error("Source officielle Binance non confirmée.");
+      }
+      const response = await fetch(u.toString(), {
+        headers: { "accept": "text/html", "user-agent": "SENA-CRYPTO-AGENT/2.8 campaign-review" },
+        signal: AbortSignal.timeout(10000)
+      });
+      if (!response.ok) throw new Error("Page officielle HTTP " + response.status);
+      const html = await response.text();
+      const pageText = html
+        .replace(/<script[\\s\\S]*?<\\/script>/gi, " ")
+        .replace(/<style[\\s\\S]*?<\\/style>/gi, " ")
+        .replace(/<[^>]+>/g, " ")
+        .replace(/&nbsp;|&#160;/gi, " ")
+        .replace(/&amp;/gi, "&")
+        .replace(/&quot;/gi, '"')
+        .replace(/&#39;|&#x27;/gi, "'")
+        .replace(/\\s+/g, " ")
+        .trim()
+        .slice(0, 14000);
+      if (pageText.length < 250) throw new Error("Contenu officiel trop court pour vérifier les conditions.");
+      const agent = AGENTS.find(x => x.id === "RECOMPENSES");
+      const prompt = [
+        "Analyse cette annonce officielle pour une personne résidant en Côte d'Ivoire.",
+        "Réponds UNIQUEMENT par un objet JSON valide, sans markdown, avec les champs :",
+        '{"status":"ELIGIBLE_SANS_DEPOT|EXCLUE_TRADING|EXCLUE_ACHAT|EXCLUE_DEPOT|EXCLUE_BLOCAGE|NON_ELIGIBLE_COMPTE_EXISTANT|A_VERIFIER","country":"CONFIRMEE|REFUSEE|INCONNUE","deposit":"NON|OUI|INCONNU","trading":"NON|OUI|INCONNU","purchase":"NON|OUI|INCONNU","locking":"NON|OUI|INCONNU","kyc":"OUI|NON|INCONNU","human_action":"OUI|NON|INCONNU","reason":"explication française courte","evidence":"court extrait exact de la page ou INSUFFISANT"}',
+        "Règles : ne déduis jamais l'admission de la Côte d'Ivoire si le texte ne le dit pas explicitement. Toute inconnue implique A_VERIFIER. Exclure toute campagne exigeant dépôt, achat, trading, frais ou blocage de fonds. Ne considère jamais un quiz ou une tâche comme déjà effectué. N'invente aucun fait.",
+        "Titre : " + campaign.title,
+        "URL : " + campaign.official_url,
+        "CONTENU OFFICIEL : " + pageText
+      ].join("\\n");
+      const raw = await askAI(env, agent, prompt);
+      const match = raw.match(/\\{[\\s\\S]*\\}/);
+      if (!match) throw new Error("Réponse d'analyse non structurée.");
+      const result = JSON.parse(match[0]);
+      const allowed = ["ELIGIBLE_SANS_DEPOT","EXCLUE_TRADING","EXCLUE_ACHAT","EXCLUE_DEPOT","EXCLUE_BLOCAGE","NON_ELIGIBLE_COMPTE_EXISTANT","A_VERIFIER"];
+      const status = allowed.includes(result.status) ? result.status : "A_VERIFIER";
+      const country = ["CONFIRMEE","REFUSEE","INCONNUE"].includes(result.country) ? result.country : "INCONNUE";
+      const unknown = country === "INCONNUE" || result.deposit === "INCONNU" || result.trading === "INCONNU" || result.purchase === "INCONNU" || result.locking === "INCONNU";
+      const safeStatus = status === "ELIGIBLE_SANS_DEPOT" && !unknown && country === "CONFIRMEE" &&
+        result.deposit === "NON" && result.trading === "NON" && result.purchase === "NON" && result.locking === "NON"
+        ? "ELIGIBLE_SANS_DEPOT" : (status.startsWith("EXCLUE_") || status === "NON_ELIGIBLE_COMPTE_EXISTANT" ? status : "A_VERIFIER");
+      const reason = String(result.reason || "Conditions à vérifier").slice(0, 900);
+      const evidence = String(result.evidence || "INSUFFISANT").slice(0, 500);
+      const requirements = reason + " · Preuve relevée : " + evidence;
+      const deposit = "Dépôt: " + (result.deposit || "INCONNU") + " ; trading: " + (result.trading || "INCONNU") + " ; achat: " + (result.purchase || "INCONNU") + " ; blocage: " + (result.locking || "INCONNU");
+      await env.DB.prepare("UPDATE reward_campaigns SET status = ?, eligibility_country = ?, requirements = ?, deposit_required = ?, fee_notes = ?, last_verified_at = ? WHERE id = ?")
+        .bind(safeStatus, country === "CONFIRMEE" ? "Côte d'Ivoire : confirmée par le texte officiel" : country === "REFUSEE" ? "Côte d'Ivoire : refusée par le texte officiel" : "Côte d'Ivoire : non confirmée", requirements, deposit, "Analyse IA du texte officiel ; vérifier toute ambiguïté avant participation.", now, campaign.id).run();
+      const checks = [
+        ["country", "Vérifier l'admission de la Côte d'Ivoire", country === "CONFIRMEE" ? "CONFIRME" : "A_VERIFIER"],
+        ["costs", "Vérifier zéro dépôt, achat, trading et blocage", safeStatus === "ELIGIBLE_SANS_DEPOT" ? "CONFIRME" : safeStatus.startsWith("EXCLUE_") ? "EXCLU" : "A_VERIFIER"],
+        ["participation", "Participation sur le compte personnel", result.human_action === "NON" ? "A_VERIFIER" : "ACTION_HUMAINE_REQUISE"]
+      ];
+      for (const [suffix, name, taskStatus] of checks) {
+        await env.DB.prepare("INSERT OR REPLACE INTO reward_tasks (id, campaign_id, task_name, task_type, status, requires_user, official_url, evidence_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, COALESCE((SELECT created_at FROM reward_tasks WHERE id = ?), ?), ?)")
+          .bind(campaign.id + "-review-" + suffix, campaign.id, name, "VERIFICATION", taskStatus, 1, campaign.official_url, JSON.stringify({ evidence, reason, country, status: safeStatus }), campaign.id + "-review-" + suffix, now, now).run();
+      }
+      reviewed.push({ campaign_id: campaign.id, status: safeStatus, country, preuve: evidence });
+    } catch (error) {
+      reviewed.push({ campaign_id: campaign.id, status: "A_VERIFIER", erreur: error.message });
+    }
+  }
+  return { campagnes_analysees: reviewed.length, resultats: reviewed, limite: "L'analyse automatique ne réalise pas les actions sur un compte Binance connecté. CAPTCHA, quiz interactifs, consentement, KYC et signatures restent des étapes personnelles." };
+}
+\nconst PUBLIC_WALLETS = {
   evm: "0x5509ECc12a8AAAC0678F50055876e036FD3dc633",
   bitcoin: "bc1qq9cg9h69j53z5hw9k82elkmqnjw9077uj76l5q"
 };
@@ -429,7 +504,7 @@ const DASHBOARD_HTML = `<!doctype html>
 :root{color-scheme:dark;--bg:#071b16;--panel:#102820;--line:#24483b;--green:#31d18a;--muted:#a8c2b5;--orange:#f3a64b}
 *{box-sizing:border-box}body{margin:0;background:linear-gradient(160deg,#071b16,#0b211b 55%,#102d22);color:#f4fff9;font:15px system-ui,Arial,sans-serif}header{padding:24px 18px 18px;border-bottom:1px solid var(--line);background:#071b16}main{max-width:1050px;margin:auto;padding:18px}h1{font-size:25px;margin:0 0 6px;letter-spacing:.3px}h2{font-size:18px;margin:0 0 14px}p{color:var(--muted);line-height:1.5}.sub{margin:0}.pill{display:inline-block;border:1px solid #267451;color:var(--green);padding:5px 10px;border-radius:30px;font-size:12px;margin:12px 5px 0 0}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:13px;margin:16px 0}.card{background:linear-gradient(145deg,#102820,#0d211b);border:1px solid var(--line);border-radius:15px;padding:16px;min-width:0}.muted{color:var(--muted)}.agent{border-left:3px solid var(--green)}.agent b{display:block;margin-bottom:5px}.stat{font-size:23px;font-weight:700;margin:5px 0}.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}button{background:var(--green);color:#052015;border:0;border-radius:10px;padding:11px 15px;font-weight:700;cursor:pointer}button.secondary{background:#203f32;color:#eafff3;border:1px solid #37614e}button:disabled{opacity:.5}input{width:100%;background:#071b16;color:#fff;border:1px solid #355748;border-radius:9px;padding:11px;margin:5px 0 12px}label{font-size:13px;color:var(--muted)}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#06150f;border:1px solid var(--line);padding:12px;border-radius:10px;color:#d9f7e8;max-height:420px;overflow:auto}.notice{border-left:3px solid var(--orange);padding:10px 13px;background:#2b2417;border-radius:8px;color:#f6d8a8;font-size:13px}footer{text-align:center;color:var(--muted);padding:25px;font-size:12px}
 </style></head><body>
-<header><h1>SENA CRYPTO AGENT</h1><p class="sub">Centre de commande · Version 2.6.6 · Surveillance et simulation uniquement</p><span class="pill" id="status">Connexion en cours…</span><span class="pill">5 agents IA</span><span class="pill">Trading réel désactivé</span></header>
+<header><h1>SENA CRYPTO AGENT</h1><p class="sub">Centre de commande · Version ${VERSION} · Recherche et vérification automatiques</p><span class="pill" id="status">Connexion en cours…</span><span class="pill">5 agents IA</span><span class="pill">Trading réel désactivé</span></header>
 <main>
 <div class="notice">Ce tableau de bord fournit des informations et des calculs fictifs. Il ne passe aucun ordre et ne garantit aucun gain. Les données de marché peuvent être retardées ou indisponibles.</div>
 <section class="grid">
@@ -444,7 +519,7 @@ const DASHBOARD_HTML = `<!doctype html>
 <div class="card agent"><b>RECOMPENSES</b><span class="muted">Aide à repérer les récompenses gratuites et les arnaques.</span></div>
 <div class="card agent"><b>SIMULATEUR</b><span class="muted">Teste des scénarios fictifs, sans transaction réelle.</span></div>
 </section>
-<section class="card" style="margin-top:14px"><div class="row" style="justify-content:space-between"><h2>Campagnes de récompenses</h2><div class="row"><button class="secondary" id="discover-rewards">Lancer la recherche</button><button class="secondary" id="refresh-rewards">Actualiser</button></div></div><p>Détection automatique des annonces Binance. Chaque piste reste à vérifier avant participation.</p><pre id="discovery-result">Recherche automatique prête. Aucune inscription ni transaction n’est lancée.</pre><div id="rewards-list" class="muted">Chargement…</div><h3>Vérifications à effectuer</h3><p>Ces contrôles ne sont pas des participations : ils servent à écarter les offres non éligibles ou payantes.</p><div id="reward-tasks" class="muted">Chargement des contrôles…</div></section>
+<section class="card" style="margin-top:14px"><div class="row" style="justify-content:space-between"><h2>Campagnes de récompenses</h2><div class="row"><button class="secondary" id="discover-rewards">Lancer la recherche</button><button class="secondary" id="refresh-rewards">Actualiser</button></div></div><p>Détection et analyse automatiques des annonces Binance. Les actions de compte personnel restent soumises aux règles de la plateforme.</p><pre id="discovery-result">Recherche automatique prête. Aucune inscription ni transaction n’est lancée.</pre><div id="rewards-list" class="muted">Chargement…</div><h3>Vérifications à effectuer</h3><p>Ces contrôles ne sont pas des participations : ils servent à écarter les offres non éligibles ou payantes.</p><div id="reward-tasks" class="muted">Chargement des contrôles…</div></section>
 <section class="card" style="margin-top:14px"><div class="row" style="justify-content:space-between"><h2>Portefeuille · Suivi en lecture seule</h2><div class="row"><button class="secondary" id="copy-wallet">Copier le résultat</button><button class="secondary" id="refresh-wallet">Actualiser les soldes</button></div></div><p>Adresses publiques confirmées. Aucun accès aux clés privées, aucune signature et aucun retrait. Le dernier résultat reste affiché jusqu’à la prochaine actualisation.</p><div id="wallet-list" class="muted">Chargement…</div><h3>Jetons détectés (USDT, USDC et autres)</h3><div id="wallet-token-list" class="muted">Lecture des jetons…</div><pre id="wallet-meta">Lecture des réseaux compatibles…</pre></section>
 <section class="card"><div class="row" style="justify-content:space-between"><h2>Marché crypto</h2><button class="secondary" id="refresh-market">Actualiser</button></div><div id="market-list" class="muted">Chargement des données…</div></section>
 <section class="card" style="margin-top:14px"><h2>Analyse coordonnée des cinq agents</h2><p>Pose une question. Les agents partageront le même instantané de marché disponible.</p><label for="question">Ta question</label><input id="question" value="Fais un bilan du marché actuel et indique les principaux risques." maxlength="2000"><button id="analyze">Lancer l'analyse</button><pre id="analysis-result">Aucune analyse lancée.</pre></section>
@@ -469,7 +544,7 @@ $("refresh-market").onclick=loadMarket;$("refresh-history").onclick=loadHistory;
 $("analyze").onclick=async()=>{const b=$("analyze");b.disabled=true;$("analysis-result").textContent="Les cinq agents travaillent…";try{const d=await api("/v2/analyze",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({question:$("question").value})});$("analysis-result").textContent=d.resultats.map(x=>"AGENT "+x.agent+" · "+x.statut+String.fromCharCode(10)+(x.reponse||x.erreur)).join(String.fromCharCode(10)+String.fromCharCode(10))}catch(e){$("analysis-result").textContent="Erreur : "+e.message}finally{b.disabled=false}};
 $("simulate").onclick=async()=>{const b=$("simulate");b.disabled=true;$("simulation-result").textContent="Calcul en cours…";try{const d=await api("/v2/simulate",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({actif:$("asset").value,capital_usd:Number($("capital").value),allocation_pct:Number($("allocation").value),prix_entree:Number($("entry").value),prix_sortie:Number($("exit").value),frais_pct:Number($("fees").value),slippage_pct:0.1})});$("simulation-result").textContent=JSON.stringify(d,null,2);loadHistory()}catch(e){$("simulation-result").textContent="Erreur : "+e.message}finally{b.disabled=false}};
 $("refresh-rewards").onclick=()=>{loadRewards();loadRewardTasks()};
-$("discover-rewards").onclick=async()=>{const b=$("discover-rewards");b.disabled=true;$("discovery-result").textContent="Recherche sur la source officielle Binance…";try{const d=await api("/v2/discover",{method:"POST"});$("discovery-result").textContent=JSON.stringify(d,null,2);await loadRewards();await loadRewardTasks()}catch(e){$("discovery-result").textContent="Recherche impossible : "+e.message}finally{b.disabled=false}};
+$("discover-rewards").onclick=async()=>{const b=$("discover-rewards");b.disabled=true;$("discovery-result").textContent="Recherche et analyse des conditions officielles Binance…";try{const d=await api("/v2/discover",{method:"POST"});$("discovery-result").textContent=JSON.stringify(d,null,2);await loadRewards();await loadRewardTasks()}catch(e){$("discovery-result").textContent="Recherche impossible : "+e.message}finally{b.disabled=false}};
 loadStatus();loadMarket();loadHistory();loadRewards();loadRewardTasks();loadWallet();
 </script></body></html>`;
 
