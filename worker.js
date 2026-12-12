@@ -1,5 +1,5 @@
 const MODEL = "nvidia/nemotron-3-ultra-550b-a55b:free";
-const VERSION = "2.3.0";
+const VERSION = "2.4.0";
 const AGENTS = [
   { id: "SPOTTER", role: "Surveiller les marchés, détecter les variations inhabituelles et signaler les actifs à examiner." },
   { id: "ANALYSTE", role: "Interpréter les données disponibles, distinguer faits et hypothèses et expliquer les tendances." },
@@ -93,20 +93,41 @@ async function discoverBinanceCampaigns(env) {
       const response = await fetch(sourceUrl, { headers: { "accept": "text/html", "user-agent": "SENA-CRYPTO-AGENT/2.3 campaign-discovery" } });
       if (!response.ok) { sourceResults.push({ source: sourceUrl, statut: "HTTP_" + response.status }); continue; }
       const html = await response.text();
-      const anchors = [...html.matchAll(/<a\b[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi)];
-      for (const match of anchors) {
-        const title = clean(match[2]);
-        let link = match[1].replace(/\\u002F/g, "/").replace(/&amp;/g, "&");
-        if (!title || title.length < 12 || !keywords.test(title)) continue;
-        if (link.startsWith("/")) link = "https://www.binance.com" + link;
-        if (!/^https:\/\/www\.binance\.com\/(en\/(press|support\/announcement|square\/post))/i.test(link)) continue;
-        if (link.replace(/\/$/, "") === sourceUrl.replace(/\/$/, "")) continue;
-        const normalized = link.split("?")[0];
-        const idPart = normalized.split("/").filter(Boolean).slice(-2).join("-").toLowerCase().replace(/[^a-z0-9-]/g, "").slice(0,90);
-        const id = "binance-auto-" + (idPart || crypto.randomUUID().slice(0,12));
-        found.set(id, { id, title: title.slice(0,240), official_url: normalized, source_url: sourceUrl });
+      let analyzed = 0;
+      if (sourceUrl.includes("t.me/s/binance_announcements")) {
+        // Le titre et les conditions sont dans le corps du post, pas dans le lien "Learn more here".
+        const posts = [...html.matchAll(/<div class="tgme_widget_message_wrap[^"]*"[^>]*>[\s\S]*?(?=<div class="tgme_widget_message_wrap|$)/gi)];
+        analyzed = posts.length;
+        for (const post of posts) {
+          const block = post[0];
+          const bodyMatch = block.match(/<div class="tgme_widget_message_text[^"]*"[^>]*>([\s\S]*?)<\/div>/i);
+          const messageText = clean(bodyMatch ? bodyMatch[1] : block);
+          if (!messageText || !keywords.test(messageText)) continue;
+          const links = [...block.matchAll(/<a\b[^>]*href=["']([^"']+)["'][^>]*>/gi)].map(m => m[1].replace(/&amp;/g, "&").replace(/\\u002F/g, "/"));
+          const official = links.find(link => /^https:\/\/www\.binance\.com\/(en\/(press|support\/announcement|square\/post|blog)\/)/i.test(link));
+          if (!official) continue;
+          const normalized = official.split("?")[0];
+          const idPart = normalized.split("/").filter(Boolean).slice(-2).join("-").toLowerCase().replace(/[^a-z0-9-]/g, "").slice(0,90);
+          const id = "binance-auto-" + (idPart || crypto.randomUUID().slice(0,12));
+          found.set(id, { id, title: messageText.slice(0,240), official_url: normalized, source_url: sourceUrl });
+        }
+      } else {
+        const anchors = [...html.matchAll(/<a\b[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi)];
+        analyzed = anchors.length;
+        for (const match of anchors) {
+          const title = clean(match[2]);
+          let link = match[1].replace(/\\u002F/g, "/").replace(/&amp;/g, "&");
+          if (!title || title.length < 12 || !keywords.test(title)) continue;
+          if (link.startsWith("/")) link = "https://www.binance.com" + link;
+          if (!/^https:\/\/www\.binance\.com\/(en\/(press|support\/announcement|square\/post))/i.test(link)) continue;
+          if (link.replace(/\/$/, "") === sourceUrl.replace(/\/$/, "")) continue;
+          const normalized = link.split("?")[0];
+          const idPart = normalized.split("/").filter(Boolean).slice(-2).join("-").toLowerCase().replace(/[^a-z0-9-]/g, "").slice(0,90);
+          const id = "binance-auto-" + (idPart || crypto.randomUUID().slice(0,12));
+          found.set(id, { id, title: title.slice(0,240), official_url: normalized, source_url: sourceUrl });
+        }
       }
-      sourceResults.push({ source: sourceUrl, statut: "OK", liens_analyses: anchors.length });
+      sourceResults.push({ source: sourceUrl, statut: "OK", liens_analyses: analyzed });
     } catch (error) {
       sourceResults.push({ source: sourceUrl, statut: "ERREUR", detail: error.message });
     }
