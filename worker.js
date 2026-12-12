@@ -254,7 +254,8 @@ async function reviewPendingCampaigns(env) {
   }
   return { campagnes_analysees: reviewed.length, resultats: reviewed, limite: "L'analyse automatique ne réalise pas les actions sur un compte Binance connecté. CAPTCHA, quiz interactifs, consentement, KYC et signatures restent des étapes personnelles." };
 }
-\nconst PUBLIC_WALLETS = {
+
+const PUBLIC_WALLETS = {
   evm: "0x5509ECc12a8AAAC0678F50055876e036FD3dc633",
   bitcoin: "bc1qq9cg9h69j53z5hw9k82elkmqnjw9077uj76l5q"
 };
