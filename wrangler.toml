@@ -1,3 +1,8 @@
 name = "divine-limit-1e9asena-crypto-agent"
 main = "worker.js"
 compatibility_date = "2026-12-12"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "sena-crypto-agent-db"
+database_id = "b9e16b6e-fe58-4f45-9e00-9c2f58b45a36"
