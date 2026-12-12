@@ -1,5 +1,5 @@
 const MODEL = "nvidia/nemotron-3-ultra-550b-a55b:free";
-const VERSION = "2.6.6";
+const VERSION = "2.7.0";
 const AGENTS = [
   { id: "SPOTTER", role: "Surveiller les marchés, détecter les variations inhabituelles et signaler les actifs à examiner." },
   { id: "ANALYSTE", role: "Interpréter les données disponibles, distinguer faits et hypothèses et expliquer les tendances." },
@@ -77,6 +77,23 @@ async function marketData() {
 }
 
 
+function classifyCampaign(title) {
+  const text = String(title || "").toLowerCase();
+  if (/\\b(p2p|trading|trade|spot|futures|margin|volume|transaction|buy crypto|purchase|acheter|achat)\\b/i.test(text)) {
+    return { status: "EXCLUE_TRADING", country: "Côte d'Ivoire : non vérifiée", requirements: "Titre détecté comme lié au trading ou à une transaction. Exclu automatiquement selon la règle sans trading ; conditions complètes à relire avant toute autre conclusion.", deposit: "NON RETENU — trading/transaction détecté" };
+  }
+  if (/\\b(deposit|depositing|top.?up|minimum deposit|dépôt|recharge)\\b/i.test(text)) {
+    return { status: "EXCLUE_DEPOT", country: "Côte d'Ivoire : non vérifiée", requirements: "Titre détecté comme exigeant un dépôt ou une recharge. Exclu automatiquement selon la règle sans dépôt.", deposit: "OUI / DÉPÔT DÉTECTÉ DANS LE TITRE" };
+  }
+  if (/\\b(locked|lock|staking|stake|locked earn|blocage|bloquer)\\b/i.test(text)) {
+    return { status: "EXCLUE_BLOCAGE", country: "Côte d'Ivoire : non vérifiée", requirements: "Titre détecté comme impliquant un blocage ou du staking. Exclu automatiquement selon la règle sans fonds immobilisés.", deposit: "BLOCAGE DE FONDS DÉTECTÉ DANS LE TITRE" };
+  }
+  if (/new users only|new user|registered after|created after|newly registered|nouveaux utilisateurs uniquement|nouveau compte/i.test(text)) {
+    return { status: "NON_ELIGIBLE_COMPTE_EXISTANT", country: "Côte d'Ivoire : non vérifiée", requirements: "Offre apparemment réservée aux nouveaux comptes. Le compte Binance de l'utilisateur est déjà existant ; non retenue.", deposit: "AUCUN DÉPÔT CONFIRMÉ — critère nouveau compte" };
+  }
+  return { status: "A_VERIFIER", country: "Côte d'Ivoire : éligibilité à vérifier dans le compte", requirements: "Annonce détectée. Pays admis, date d'inscription, KYC, tâches, stock de récompenses et conditions complètes non encore confirmés.", deposit: "INCONNU — vérifier dépôt, achat, trading ou blocage de fonds" };
+}
+
 async function discoverBinanceCampaigns(env) {
   if (!env.DB) throw new Error("Base D1 non connectée.");
   const sources = [
@@ -134,9 +151,12 @@ async function discoverBinanceCampaigns(env) {
   }
   const now = new Date().toISOString();
   let saved = 0;
+  const classificationCounts = {};
   for (const item of [...found.values()].slice(0,60)) {
+    const classification = classifyCampaign(item.title);
+    classificationCounts[classification.status] = (classificationCounts[classification.status] || 0) + 1;
     await env.DB.prepare("INSERT INTO reward_campaigns (id, platform, title, reward_asset, reward_amount, eligibility_country, start_at, end_at, requirements, deposit_required, fee_notes, status, official_url, source_url, last_verified_at, created_at) VALUES (?, ?, ?, NULL, NULL, ?, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET title=excluded.title, official_url=excluded.official_url, source_url=excluded.source_url, last_verified_at=excluded.last_verified_at")
-      .bind(item.id, "Binance", item.title, "Côte d'Ivoire : éligibilité à vérifier dans le compte", "Annonce détectée sur une page officielle Binance. L'agent doit lire les conditions complètes : pays admis, date d'inscription, KYC, tâches, stock de récompenses et éventuelles restrictions.", "INCONNU — vérifier si dépôt, achat, trading ou blocage de fonds exigé avant participation", "Frais, retrait et durée de validité à vérifier", "A_VERIFIER", item.official_url, item.source_url, now, now).run();
+      .bind(item.id, "Binance", item.title, classification.country, classification.requirements, classification.deposit, "Frais, retrait et durée de validité à vérifier", classification.status, item.official_url, item.source_url, now, now).run();
     saved++;
     const checks = [
       ["country", "Vérifier que la Côte d’Ivoire est admise"],
@@ -144,11 +164,12 @@ async function discoverBinanceCampaigns(env) {
       ["zero-cost", "Confirmer zéro dépôt, achat, trading ou blocage de fonds"]
     ];
     for (const [suffix, taskName] of checks) {
+      const taskStatus = classification.status === "A_VERIFIER" ? "A_VERIFIER" : "NON_REQUISE";
       await env.DB.prepare("INSERT OR IGNORE INTO reward_tasks (id, campaign_id, task_name, task_type, status, requires_user, official_url, evidence_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)")
-        .bind(item.id + "-check-" + suffix, item.id, taskName, "VERIFICATION", "A_VERIFIER", 1, item.official_url, now, now).run();
+        .bind(item.id + "-check-" + suffix, item.id, taskName, "VERIFICATION", taskStatus, taskStatus === "A_VERIFIER" ? 1 : 0, item.official_url, now, now).run();
     }
   }
-  return { sources: sourceResults, annonces_pertinentes_detectees: found.size, campagnes_enregistrees_ou_actualisees: saved, verifie_le: now, statut: "DETECTION_AUTOMATIQUE_A_CONFIRMER", note: "Une annonce détectée ne prouve ni l'éligibilité en Côte d'Ivoire, ni l'absence de dépôt, ni l'ouverture de la campagne. Les offres exigeant achat, trading ou blocage de fonds restent à écarter selon la préférence sans dépôt." };
+  return { sources: sourceResults, annonces_pertinentes_detectees: found.size, campagnes_enregistrees_ou_actualisees: saved, classifications_automatiques: classificationCounts, verifie_le: now, statut: "DETECTION_AUTOMATIQUE_A_CONFIRMER", note: "Une annonce détectée ne prouve ni l'éligibilité en Côte d'Ivoire, ni l'absence de dépôt, ni l'ouverture de la campagne. Les offres exigeant achat, trading ou blocage de fonds restent à écarter selon la préférence sans dépôt." };
 }
 
 
