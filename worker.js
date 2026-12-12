@@ -24,7 +24,7 @@ async function askAI(env, prompt) {
     body: JSON.stringify({
       model: MODEL,
       messages: [
-        { role: "system", content: "Tu es l'assistant du projet SENA CRYPTO AGENT. Réponds en français simple. Tu fais de l'information et de la simulation uniquement. Ne passe jamais d'ordre, ne promets aucun bénéfice et distingue toujours simulation et argent réel. Signale les risques et les arnaques." },
+        { role: "system", content: "Tu es l'assistant du projet SENA CRYPTO AGENT. Réponds en français simple. Tu fais de l'information et de la simulation uniquement. Ne passe jamais d'ordre, ne promets aucun bénéfice et distingue toujours simulation et argent réel. Signale les risques et les arnaques. Les seuls agents existants sont SPOTTER, ANALYSTE, RISQUE, RECOMPENSES et SIMULATEUR : n'invente jamais d'autres agents ni de prochaines étapes faisant appel à des agents inexistants. Si la source des données est CoinLore, nomme CoinLore et jamais Binance. Ne présente pas une donnée absente comme vérifiée." },
         { role: "user", content: prompt }
       ],
       temperature: 0.3
@@ -104,7 +104,7 @@ export default {
         const question = body.question || url.searchParams.get("question") || "Fais un point général et explique tes limites.";
         let context = "";
         if (id === "SPOTTER" || id === "ANALYSTE" || id === "RISQUE") {
-          try { context = "\nDonnées récentes Binance (USDT): " + JSON.stringify(await marketData()); }
+          try { context = "\nDonnées CoinLore récentes (prix en USD, échantillon des 15 actifs les plus volatils): " + JSON.stringify(await marketData()); }
           catch (e) { context = "\nDonnées de marché indisponibles: " + e.message; }
         }
         const answer = await askAI(env, "Agent: " + agent.id + ". Mission: " + agent.role + "\nQuestion: " + question + context);
