@@ -598,8 +598,8 @@ export default {
         agents: AGENTS.map(a => a.id),
         mode: "SIMULATION",
         trading_reel: false,
-        routes_v2: ["/v2/status", "/v2/agents", "/v2/market", "/v2/agent/SPOTTER", "/v2/analyze", "/v2/simulate", "/v2/simulate-demo", "/v2/history", "/v2/rewards", "/v2/wallet"],
-        note: "La V2 calcule des simulations. L'historique durable nécessite la connexion d'une base Cloudflare D1."
+        routes_v2: ["/v2/status", "/v2/agents", "/v2/market", "/v2/simulate", "/v2/simulate-demo", "/v2/history", "/v2/rewards", "/v2/reward-center", "/v2/agent-runs", "/v2/wallet"],
+        note: "Le suivi des campagnes et des cycles automatiques est enregistré dans Cloudflare D1. Les transactions réelles restent désactivées."
       });
       if (path === "/status" || path === "/v2/status") return json({
         projet: "SENA CRYPTO AGENT",
@@ -607,11 +607,13 @@ export default {
         statut: "ACTIF",
         modele_ia: MODEL,
         cle_openrouter: env.OPENROUTER_API_KEY ? "CONFIGUREE" : "MANQUANTE",
-        base_donnees: env.DB ? "D1_LIEE_MIGRATION_A_VERIFIER" : "NON_CONNECTEE",
+        base_donnees: env.DB ? "D1_CONNECTEE" : "NON_CONNECTEE",
         source_marche: "CoinLore",
         agents: AGENTS.map(a => a.id),
         mode: "SIMULATION",
-        trading_reel: false
+        trading_reel: false,
+        surveillance: "Cron automatique toutes les 6 heures",
+        suivi_cycles: "/v2/agent-runs"
       });
       if (path === "/agents" || path === "/v2/agents") return json({ agents: AGENTS, mode: "SIMULATION", trading_reel: false });
       if (path === "/market" || path === "/spotter" || path === "/market-test" || path === "/v2/market") {
