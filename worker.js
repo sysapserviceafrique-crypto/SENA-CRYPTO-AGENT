@@ -1,5 +1,5 @@
 const MODEL = "nvidia/nemotron-3-ultra-550b-a55b:free";
-const VERSION = "2.6.1";
+const VERSION = "2.6.3";
 const AGENTS = [
   { id: "SPOTTER", role: "Surveiller les marchés, détecter les variations inhabituelles et signaler les actifs à examiner." },
   { id: "ANALYSTE", role: "Interpréter les données disponibles, distinguer faits et hypothèses et expliquer les tendances." },
@@ -212,14 +212,67 @@ async function walletSnapshot(env) {
       item.suivi_historique = "NON_ENREGISTRE";
     }
   }
+  const tokenSnapshot = await walletTokenSnapshot(env);
   return {
     statut: "LECTURE_SEULE",
     horodatage_utc: now,
+    jetons: tokenSnapshot,
     adresses: { EVM: PUBLIC_WALLETS.evm, Bitcoin: PUBLIC_WALLETS.bitcoin },
     soldes: balances,
     securite: "Aucune clé privée, phrase de récupération, signature ou transaction utilisée. Les jetons ERC-20/BEP-20 et autres tokens ne sont pas encore inclus.",
     suivi: env.DB ? "Les soldes sont comparés au dernier relevé pour repérer une hausse ou une baisse. Une hausse n'est pas une preuve de récompense : il faut identifier la transaction." : "Historique non disponible."
   };
+}
+
+
+const TOKEN_EXPLORERS = [
+  { reseau: "Ethereum", base: "https://eth.blockscout.com" },
+  { reseau: "Polygon", base: "https://polygon.blockscout.com" },
+  { reseau: "Arbitrum One", base: "https://arbitrum.blockscout.com" }
+];
+async function walletTokenSnapshot(env) {
+  const address = PUBLIC_WALLETS.evm;
+  const checkedAt = new Date().toISOString();
+  const results = await Promise.all(TOKEN_EXPLORERS.map(async network => {
+    try {
+      const response = await fetch(network.base + "/api/v2/addresses/" + address + "/token-balances", {
+        headers: { "accept": "application/json" },
+        signal: AbortSignal.timeout(9000)
+      });
+      if (!response.ok) throw new Error("Explorateur HTTP " + response.status);
+      const payload = await response.json();
+      if (!Array.isArray(payload)) throw new Error("Format de jetons inattendu");
+      const tokens = payload.map(row => {
+        const token = row.token || {};
+        const decimals = Number(token.decimals);
+        const raw = String(row.value ?? "0");
+        if (!Number.isInteger(decimals) || decimals < 0 || decimals > 36 || !/^\d+$/.test(raw)) return null;
+        const amount = Number(raw) / Math.pow(10, decimals);
+        if (!Number.isFinite(amount) || amount <= 0) return null;
+        const rate = token.exchange_rate == null ? null : Number(token.exchange_rate);
+        return {
+          reseau: network.reseau,
+          symbole: String(token.symbol || "TOKEN").slice(0, 24),
+          nom: String(token.name || "Jeton non identifié").slice(0, 80),
+          contrat: String(token.address?.hash || "").slice(0, 100),
+          solde: amount,
+          valeur_usd: Number.isFinite(rate) ? amount * rate : null,
+          verifie: token.is_verified === true
+        };
+      }).filter(Boolean).sort((a, b) => (b.valeur_usd || 0) - (a.valeur_usd || 0)).slice(0, 100);
+      if (env.DB) {
+        for (const token of tokens) {
+          if (!token.contrat) continue;
+          await env.DB.prepare("INSERT INTO wallet_token_snapshots (network, token_contract, token_symbol, token_name, balance, usd_value, source, checked_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+            .bind(token.reseau, token.contrat.toLowerCase(), token.symbole, token.nom, String(token.solde), token.valeur_usd, "Blockscout", checkedAt).run();
+        }
+      }
+      return { reseau: network.reseau, statut: "OK", nombre_jetons: tokens.length, jetons: tokens, source: "Blockscout" };
+    } catch (error) {
+      return { reseau: network.reseau, statut: "INDISPONIBLE", jetons: [], detail: error.message };
+    }
+  }));
+  return { horodatage_utc: checkedAt, reseaux: results, total_jetons_detectes: results.reduce((n, x) => n + x.jetons.length, 0), note: "Lecture publique uniquement. Les jetons non listés par l'explorateur, les NFT et les réseaux non pris en charge peuvent manquer." };
 }
 
 async function readBody(request) {
@@ -293,7 +346,7 @@ const DASHBOARD_HTML = `<!doctype html>
 :root{color-scheme:dark;--bg:#071b16;--panel:#102820;--line:#24483b;--green:#31d18a;--muted:#a8c2b5;--orange:#f3a64b}
 *{box-sizing:border-box}body{margin:0;background:linear-gradient(160deg,#071b16,#0b211b 55%,#102d22);color:#f4fff9;font:15px system-ui,Arial,sans-serif}header{padding:24px 18px 18px;border-bottom:1px solid var(--line);background:#071b16}main{max-width:1050px;margin:auto;padding:18px}h1{font-size:25px;margin:0 0 6px;letter-spacing:.3px}h2{font-size:18px;margin:0 0 14px}p{color:var(--muted);line-height:1.5}.sub{margin:0}.pill{display:inline-block;border:1px solid #267451;color:var(--green);padding:5px 10px;border-radius:30px;font-size:12px;margin:12px 5px 0 0}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:13px;margin:16px 0}.card{background:linear-gradient(145deg,#102820,#0d211b);border:1px solid var(--line);border-radius:15px;padding:16px;min-width:0}.muted{color:var(--muted)}.agent{border-left:3px solid var(--green)}.agent b{display:block;margin-bottom:5px}.stat{font-size:23px;font-weight:700;margin:5px 0}.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}button{background:var(--green);color:#052015;border:0;border-radius:10px;padding:11px 15px;font-weight:700;cursor:pointer}button.secondary{background:#203f32;color:#eafff3;border:1px solid #37614e}button:disabled{opacity:.5}input{width:100%;background:#071b16;color:#fff;border:1px solid #355748;border-radius:9px;padding:11px;margin:5px 0 12px}label{font-size:13px;color:var(--muted)}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#06150f;border:1px solid var(--line);padding:12px;border-radius:10px;color:#d9f7e8;max-height:420px;overflow:auto}.notice{border-left:3px solid var(--orange);padding:10px 13px;background:#2b2417;border-radius:8px;color:#f6d8a8;font-size:13px}footer{text-align:center;color:var(--muted);padding:25px;font-size:12px}
 </style></head><body>
-<header><h1>SENA CRYPTO AGENT</h1><p class="sub">Centre de commande · Version 2.6.2 · Surveillance et simulation uniquement</p><span class="pill" id="status">Connexion en cours…</span><span class="pill">5 agents IA</span><span class="pill">Trading réel désactivé</span></header>
+<header><h1>SENA CRYPTO AGENT</h1><p class="sub">Centre de commande · Version 2.6.3 · Surveillance et simulation uniquement</p><span class="pill" id="status">Connexion en cours…</span><span class="pill">5 agents IA</span><span class="pill">Trading réel désactivé</span></header>
 <main>
 <div class="notice">Ce tableau de bord fournit des informations et des calculs fictifs. Il ne passe aucun ordre et ne garantit aucun gain. Les données de marché peuvent être retardées ou indisponibles.</div>
 <section class="grid">
@@ -309,7 +362,7 @@ const DASHBOARD_HTML = `<!doctype html>
 <div class="card agent"><b>SIMULATEUR</b><span class="muted">Teste des scénarios fictifs, sans transaction réelle.</span></div>
 </section>
 <section class="card" style="margin-top:14px"><div class="row" style="justify-content:space-between"><h2>Campagnes de récompenses</h2><div class="row"><button class="secondary" id="discover-rewards">Lancer la recherche</button><button class="secondary" id="refresh-rewards">Actualiser</button></div></div><p>Détection automatique des annonces Binance. Chaque piste reste à vérifier avant participation.</p><pre id="discovery-result">Recherche automatique prête. Aucune inscription ni transaction n’est lancée.</pre><div id="rewards-list" class="muted">Chargement…</div></section>
-<section class="card" style="margin-top:14px"><div class="row" style="justify-content:space-between"><h2>Portefeuille · Suivi en lecture seule</h2><div class="row"><button class="secondary" id="copy-wallet">Copier le résultat</button><button class="secondary" id="refresh-wallet">Actualiser les soldes</button></div></div><p>Adresses publiques confirmées. Aucun accès aux clés privées, aucune signature et aucun retrait. Le dernier résultat reste affiché jusqu’à la prochaine actualisation.</p><div id="wallet-list" class="muted">Chargement…</div><pre id="wallet-meta">Lecture des réseaux compatibles…</pre></section>
+<section class="card" style="margin-top:14px"><div class="row" style="justify-content:space-between"><h2>Portefeuille · Suivi en lecture seule</h2><div class="row"><button class="secondary" id="copy-wallet">Copier le résultat</button><button class="secondary" id="refresh-wallet">Actualiser les soldes</button></div></div><p>Adresses publiques confirmées. Aucun accès aux clés privées, aucune signature et aucun retrait. Le dernier résultat reste affiché jusqu’à la prochaine actualisation.</p><div id="wallet-list" class="muted">Chargement…</div><h3>Jetons détectés (USDT, USDC et autres)</h3><div id="wallet-token-list" class="muted">Lecture des jetons…</div><pre id="wallet-meta">Lecture des réseaux compatibles…</pre></section>
 <section class="card"><div class="row" style="justify-content:space-between"><h2>Marché crypto</h2><button class="secondary" id="refresh-market">Actualiser</button></div><div id="market-list" class="muted">Chargement des données…</div></section>
 <section class="card" style="margin-top:14px"><h2>Analyse coordonnée des cinq agents</h2><p>Pose une question. Les agents partageront le même instantané de marché disponible.</p><label for="question">Ta question</label><input id="question" value="Fais un bilan du marché actuel et indique les principaux risques." maxlength="2000"><button id="analyze">Lancer l'analyse</button><pre id="analysis-result">Aucune analyse lancée.</pre></section>
 <section class="card" style="margin-top:14px"><h2>Simulateur fictif</h2><div class="grid">
@@ -324,7 +377,7 @@ const $=id=>document.getElementById(id);
 async function api(path,options={}){const controller=new AbortController();const timer=setTimeout(()=>controller.abort(),25000);try{const r=await fetch(path,{...options,signal:controller.signal});const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.erreur||"Erreur HTTP "+r.status);return d}catch(e){if(e.name==="AbortError")throw new Error("Délai dépassé : le serveur ne répond pas. Réessaie.");throw e}finally{clearTimeout(timer)}}
 function money(v){return Number(v).toLocaleString("fr-FR",{maximumFractionDigits:6})}
 async function loadStatus(){try{const d=await api("/v2/status");$("status").textContent="Système actif";$("system").textContent=d.statut;$("model").textContent=d.modele_ia+" · D1 : "+d.base_donnees}catch(e){$("status").textContent="Connexion à vérifier";$("system").textContent=e.message}}
-async function loadWallet(){const box=$("wallet-list");box.textContent="Lecture des soldes…";try{const d=await api("/v2/wallet");box.innerHTML="<div class='grid'>"+d.soldes.map(x=>"<div class='card'><b>"+x.reseau+" · "+(x.actif||"—")+"</b><div class='stat'>"+(x.statut==="OK"?Number(x.solde).toLocaleString("fr-FR",{maximumFractionDigits:8})+" "+x.actif:"Indisponible")+"</div><span class='muted'>"+x.statut+(x.evolution?" · "+x.evolution:"")+(x.variation_depuis_controle_precedent!==undefined?" · Δ "+Number(x.variation_depuis_controle_precedent).toLocaleString("fr-FR",{maximumFractionDigits:8}):"")+(x.detail?" · "+x.detail:"")+"</span></div>").join("")+"</div>";const report={mise_a_jour:new Date(d.horodatage_utc).toLocaleString("fr-FR"),securite:d.securite,adresses:d.adresses,soldes:d.soldes};$("wallet-meta").textContent=JSON.stringify(report,null,2)}catch(e){box.textContent="Suivi indisponible : "+e.message;$("wallet-meta").textContent="Erreur de lecture : "+e.message}}
+async function loadWallet(){const box=$("wallet-list");box.textContent="Lecture des soldes…";try{const d=await api("/v2/wallet");box.innerHTML="<div class='grid'>"+d.soldes.map(x=>"<div class='card'><b>"+x.reseau+" · "+(x.actif||"—")+"</b><div class='stat'>"+(x.statut==="OK"?Number(x.solde).toLocaleString("fr-FR",{maximumFractionDigits:8})+" "+x.actif:"Indisponible")+"</div><span class='muted'>"+x.statut+(x.evolution?" · "+x.evolution:"")+(x.variation_depuis_controle_precedent!==undefined?" · Δ "+Number(x.variation_depuis_controle_precedent).toLocaleString("fr-FR",{maximumFractionDigits:8}):"")+(x.detail?" · "+x.detail:"")+"</span></div>").join("")+"</div>";const tokenBox=$("wallet-token-list");tokenBox.textContent="";let tokenCount=0;for(const network of (d.jetons?.reseaux||[])){const heading=document.createElement("h4");heading.textContent=network.reseau+" · "+network.statut;tokenBox.append(heading);if(network.statut!=="OK"){const err=document.createElement("p");err.textContent=network.detail||"Données indisponibles";tokenBox.append(err);continue}for(const token of network.jetons||[]){tokenCount++;const row=document.createElement("div");row.className="row";row.style.cssText="justify-content:space-between;border-bottom:1px solid #24483b;padding:8px 0";const name=document.createElement("span");name.textContent=token.symbole+" · "+token.nom+(token.verifie?" ✓":"");const amount=document.createElement("span");amount.textContent=Number(token.solde).toLocaleString("fr-FR",{maximumFractionDigits:8})+(token.valeur_usd!==null?" · $"+Number(token.valeur_usd).toLocaleString("fr-FR",{maximumFractionDigits:2}):"");row.append(name,amount);tokenBox.append(row)}}if(!tokenCount){tokenBox.append(document.createTextNode("Aucun jeton positif détecté sur les explorateurs consultés."))}const report={mise_a_jour:new Date(d.horodatage_utc).toLocaleString("fr-FR"),securite:d.securite,adresses:d.adresses,soldes:d.soldes,jetons:d.jetons};$("wallet-meta").textContent=JSON.stringify(report,null,2)}catch(e){box.textContent="Suivi indisponible : "+e.message;$("wallet-meta").textContent="Erreur de lecture : "+e.message}}
 async function loadMarket(){const box=$("market-list");box.textContent="Chargement…";try{const d=await api("/v2/market");$("market-time").textContent="Données reçues : "+new Date(d.horodatage_utc).toLocaleString("fr-FR");box.innerHTML="<div class='grid'>"+d.donnees.map(a=>"<div class='card'><b>"+a.symbole+" · "+a.actif+"</b><div class='stat'>$"+money(a.prix_usd)+"</div><span class='muted'>24 h : "+(a.variation_24h_pct===null?"n/d":a.variation_24h_pct+" %")+"</span></div>").join("")+"</div>"}catch(e){box.textContent="Données indisponibles : "+e.message}}
 async function loadRewards(){const box=$("rewards-list");box.textContent="Chargement…";try{const d=await api("/v2/rewards");box.textContent="";if(!d.campagnes||!d.campagnes.length){box.textContent="Aucune campagne enregistrée.";return}for(const x of d.campagnes){const card=document.createElement("div");card.className="card";card.style.margin="10px 0";const title=document.createElement("b");title.textContent=x.platform+" · "+x.title;const status=document.createElement("div");status.className="pill";status.textContent=x.status;const reward=document.createElement("p");reward.textContent="Récompense annoncée : "+(x.reward_amount||"à confirmer")+" "+(x.reward_asset||"");const eligibility=document.createElement("p");eligibility.textContent="Éligibilité : "+x.eligibility_country;const req=document.createElement("p");req.textContent="Conditions : "+x.requirements;const costs=document.createElement("p");costs.textContent="Dépôt : "+x.deposit_required+" · Frais : "+(x.fee_notes||"à vérifier");const link=document.createElement("a");link.href=x.official_url;link.target="_blank";link.rel="noopener noreferrer";link.textContent="Consulter l’annonce officielle";link.style.color="#31d18a";const verified=document.createElement("small");verified.className="muted";verified.textContent="Dernière vérification du registre : "+x.last_verified_at;card.append(title,status,reward,eligibility,req,costs,link,document.createElement("br"),verified);box.append(card)}}catch(e){box.textContent="Campagnes indisponibles : "+e.message}}
 async function loadHistory(){try{const d=await api("/v2/history");$("history-count").textContent=d.simulations.length;$("history-list").innerHTML=d.simulations.length?d.simulations.map(s=>"<div class='row' style='justify-content:space-between;border-bottom:1px solid #24483b;padding:9px 0'><span><b>"+s.actif+"</b><br><small class='muted'>"+new Date(s.created_at).toLocaleString("fr-FR")+"</small></span><span>"+money(s.resultat_net_usd)+" USD<br><small class='muted'>"+s.rendement_pct+" %</small></span></div>").join(""):"Aucune simulation enregistrée."}catch(e){$("history-list").textContent=e.message}}
