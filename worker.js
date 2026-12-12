@@ -79,13 +79,13 @@ async function marketData() {
 
 function classifyCampaign(title) {
   const text = String(title || "").toLowerCase();
-  if (/\\b(p2p|trading|trade|spot|futures|margin|volume|transaction|buy crypto|purchase|acheter|achat)\\b/i.test(text)) {
+  if (/\b(p2p|trading|trade|spot|futures|margin|volume|transaction|buy crypto|purchase|acheter|achat)\b/i.test(text)) {
     return { status: "EXCLUE_TRADING", country: "Côte d'Ivoire : non vérifiée", requirements: "Titre détecté comme lié au trading ou à une transaction. Exclu automatiquement selon la règle sans trading ; conditions complètes à relire avant toute autre conclusion.", deposit: "NON RETENU — trading/transaction détecté" };
   }
-  if (/\\b(deposit|depositing|top.?up|minimum deposit|dépôt|recharge)\\b/i.test(text)) {
+  if (/\b(deposit|depositing|top.?up|minimum deposit|dépôt|recharge)\b/i.test(text)) {
     return { status: "EXCLUE_DEPOT", country: "Côte d'Ivoire : non vérifiée", requirements: "Titre détecté comme exigeant un dépôt ou une recharge. Exclu automatiquement selon la règle sans dépôt.", deposit: "OUI / DÉPÔT DÉTECTÉ DANS LE TITRE" };
   }
-  if (/\\b(locked|lock|staking|stake|locked earn|blocage|bloquer)\\b/i.test(text)) {
+  if (/\b(locked|lock|staking|stake|locked earn|blocage|bloquer)\b/i.test(text)) {
     return { status: "EXCLUE_BLOCAGE", country: "Côte d'Ivoire : non vérifiée", requirements: "Titre détecté comme impliquant un blocage ou du staking. Exclu automatiquement selon la règle sans fonds immobilisés.", deposit: "BLOCAGE DE FONDS DÉTECTÉ DANS LE TITRE" };
   }
   if (/new users only|new user|registered after|created after|newly registered|nouveaux utilisateurs uniquement|nouveau compte/i.test(text)) {
