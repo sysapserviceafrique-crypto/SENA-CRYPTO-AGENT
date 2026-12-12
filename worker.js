@@ -377,7 +377,11 @@ export default {
         const result = await discoverBinanceCampaigns(env);
         return json({ mission: "RECHERCHE_CAMPAGNES", ...result });
       }
-      if (path === "/v2/wallet" && request.method === "GET") {\n        const snapshot = await walletSnapshot();\n        return json(snapshot);\n      }\n      if (path === "/v2/rewards" && request.method === "GET") {
+      if (path === "/v2/wallet" && request.method === "GET") {
+        const snapshot = await walletSnapshot();
+        return json(snapshot);
+      }
+      if (path === "/v2/rewards" && request.method === "GET") {
         if (!env.DB) return json({ statut: "BASE_NON_CONNECTEE", campagnes: [], message: "La base D1 n'est pas liée." });
         const result = await env.DB.prepare("SELECT id, platform, title, reward_asset, reward_amount, eligibility_country, start_at, end_at, requirements, deposit_required, fee_notes, status, official_url, source_url, last_verified_at FROM reward_campaigns ORDER BY last_verified_at DESC LIMIT 100").all();
         return json({
