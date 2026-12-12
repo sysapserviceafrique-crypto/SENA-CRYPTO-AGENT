@@ -190,7 +190,7 @@ async function reviewPendingCampaigns(env) {
     const now = new Date().toISOString();
     try {
       const u = new URL(campaign.official_url);
-      if (u.protocol !== "https:" || !/(^|\\.)binance\\.com$/i.test(u.hostname)) {
+      if (u.protocol !== "https:" || !/(^|\.)binance\.com$/i.test(u.hostname)) {
         throw new Error("Source officielle Binance non confirmée.");
       }
       const response = await fetch(u.toString(), {
@@ -200,14 +200,14 @@ async function reviewPendingCampaigns(env) {
       if (!response.ok) throw new Error("Page officielle HTTP " + response.status);
       const html = await response.text();
       const pageText = html
-        .replace(/<script[\\s\\S]*?<\\/script>/gi, " ")
-        .replace(/<style[\\s\\S]*?<\\/style>/gi, " ")
+        .replace(/<script[\s\S]*?<\/script>/gi, " ")
+        .replace(/<style[\s\S]*?<\/style>/gi, " ")
         .replace(/<[^>]+>/g, " ")
         .replace(/&nbsp;|&#160;/gi, " ")
         .replace(/&amp;/gi, "&")
         .replace(/&quot;/gi, '"')
         .replace(/&#39;|&#x27;/gi, "'")
-        .replace(/\\s+/g, " ")
+        .replace(/\s+/g, " ")
         .trim()
         .slice(0, 14000);
       if (pageText.length < 250) throw new Error("Contenu officiel trop court pour vérifier les conditions.");
@@ -220,9 +220,9 @@ async function reviewPendingCampaigns(env) {
         "Titre : " + campaign.title,
         "URL : " + campaign.official_url,
         "CONTENU OFFICIEL : " + pageText
-      ].join("\\n");
+      ].join("\n");
       const raw = await askAI(env, agent, prompt);
-      const match = raw.match(/\\{[\\s\\S]*\\}/);
+      const match = raw.match(/\{[\s\S]*\}/);
       if (!match) throw new Error("Réponse d'analyse non structurée.");
       const result = JSON.parse(match[0]);
       const allowed = ["ELIGIBLE_SANS_DEPOT","EXCLUE_TRADING","EXCLUE_ACHAT","EXCLUE_DEPOT","EXCLUE_BLOCAGE","NON_ELIGIBLE_COMPTE_EXISTANT","A_VERIFIER"];
