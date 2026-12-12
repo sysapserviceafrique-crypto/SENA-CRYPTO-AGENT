@@ -166,7 +166,7 @@ async function rpcBalance(network, endpoint, address) {
     return { reseau: network, statut: "INDISPONIBLE", detail: error.message };
   }
 }
-async function walletSnapshot() {
+async function walletSnapshot(env) {
   const address = PUBLIC_WALLETS.evm;
   const jobs = [
     rpcBalance("Ethereum", "https://cloudflare-eth.com", address),
@@ -187,12 +187,31 @@ async function walletSnapshot() {
     })()
   ];
   const balances = await Promise.all(jobs);
+  const now = new Date().toISOString();
+  for (const item of balances) {
+    if (item.statut !== "OK" || !env.DB) continue;
+    try {
+      const previous = await env.DB.prepare("SELECT balance FROM wallet_snapshots WHERE network = ? ORDER BY checked_at DESC LIMIT 1").bind(item.reseau).all();
+      if (previous.results && previous.results.length) {
+        const before = Number(previous.results[0].balance);
+        const delta = item.solde - before;
+        item.variation_depuis_controle_precedent = delta;
+        item.evolution = delta > 0.0000000001 ? "AUGMENTATION_DE_SOLDE" : delta < -0.0000000001 ? "DIMINUTION_DE_SOLDE" : "STABLE";
+      } else {
+        item.evolution = "PREMIER_RELEVE";
+      }
+      await env.DB.prepare("INSERT INTO wallet_snapshots (network, asset, balance, checked_at) VALUES (?, ?, ?, ?)").bind(item.reseau, item.actif, item.solde, now).run();
+    } catch (error) {
+      item.suivi_historique = "NON_ENREGISTRE";
+    }
+  }
   return {
     statut: "LECTURE_SEULE",
-    horodatage_utc: new Date().toISOString(),
+    horodatage_utc: now,
     adresses: { EVM: PUBLIC_WALLETS.evm, Bitcoin: PUBLIC_WALLETS.bitcoin },
     soldes: balances,
-    securite: "Aucune clé privée, phrase de récupération, signature ou transaction utilisée. Les jetons ERC-20/BEP-20 et autres tokens ne sont pas encore inclus."
+    securite: "Aucune clé privée, phrase de récupération, signature ou transaction utilisée. Les jetons ERC-20/BEP-20 et autres tokens ne sont pas encore inclus.",
+    suivi: env.DB ? "Les soldes sont comparés au dernier relevé pour repérer une hausse ou une baisse. Une hausse n'est pas une preuve de récompense : il faut identifier la transaction." : "Historique non disponible."
   };
 }
 
@@ -298,7 +317,7 @@ const $=id=>document.getElementById(id);
 async function api(path,options){const r=await fetch(path,options);const d=await r.json();if(!r.ok)throw new Error(d.erreur||"Erreur HTTP "+r.status);return d}
 function money(v){return Number(v).toLocaleString("fr-FR",{maximumFractionDigits:6})}
 async function loadStatus(){try{const d=await api("/v2/status");$("status").textContent="Système actif";$("system").textContent=d.statut;$("model").textContent=d.modele_ia+" · D1 : "+d.base_donnees}catch(e){$("status").textContent="Connexion à vérifier";$("system").textContent=e.message}}
-async function loadWallet(){const box=$("wallet-list");box.textContent="Lecture des soldes…";try{const d=await api("/v2/wallet");box.innerHTML="<div class='grid'>"+d.soldes.map(x=>"<div class='card'><b>"+x.reseau+" · "+(x.actif||"—")+"</b><div class='stat'>"+(x.statut==="OK"?Number(x.solde).toLocaleString("fr-FR",{maximumFractionDigits:8})+" "+x.actif:"Indisponible")+"</div><span class='muted'>"+x.statut+(x.detail?" · "+x.detail:"")+"</span></div>").join("")+"</div>";$("wallet-meta").textContent="Mise à jour : "+new Date(d.horodatage_utc).toLocaleString("fr-FR")+"\\n"+d.securite+"\\nAdresses : "+JSON.stringify(d.adresses,null,2)}catch(e){box.textContent="Suivi indisponible : "+e.message}}
+async function loadWallet(){const box=$("wallet-list");box.textContent="Lecture des soldes…";try{const d=await api("/v2/wallet");box.innerHTML="<div class='grid'>"+d.soldes.map(x=>"<div class='card'><b>"+x.reseau+" · "+(x.actif||"—")+"</b><div class='stat'>"+(x.statut==="OK"?Number(x.solde).toLocaleString("fr-FR",{maximumFractionDigits:8})+" "+x.actif:"Indisponible")+"</div><span class='muted'>"+x.statut+(x.evolution?" · "+x.evolution:"")+(x.variation_depuis_controle_precedent!==undefined?" · Δ "+Number(x.variation_depuis_controle_precedent).toLocaleString("fr-FR",{maximumFractionDigits:8}):"")+(x.detail?" · "+x.detail:"")+"</span></div>").join("")+"</div>";$("wallet-meta").textContent="Mise à jour : "+new Date(d.horodatage_utc).toLocaleString("fr-FR")+"\\n"+d.securite+"\\nAdresses : "+JSON.stringify(d.adresses,null,2)}catch(e){box.textContent="Suivi indisponible : "+e.message}}
 async function loadMarket(){const box=$("market-list");box.textContent="Chargement…";try{const d=await api("/v2/market");$("market-time").textContent="Données reçues : "+new Date(d.horodatage_utc).toLocaleString("fr-FR");box.innerHTML="<div class='grid'>"+d.donnees.map(a=>"<div class='card'><b>"+a.symbole+" · "+a.actif+"</b><div class='stat'>$"+money(a.prix_usd)+"</div><span class='muted'>24 h : "+(a.variation_24h_pct===null?"n/d":a.variation_24h_pct+" %")+"</span></div>").join("")+"</div>"}catch(e){box.textContent="Données indisponibles : "+e.message}}
 async function loadRewards(){const box=$("rewards-list");box.textContent="Chargement…";try{const d=await api("/v2/rewards");box.textContent="";if(!d.campagnes||!d.campagnes.length){box.textContent="Aucune campagne enregistrée.";return}for(const x of d.campagnes){const card=document.createElement("div");card.className="card";card.style.margin="10px 0";const title=document.createElement("b");title.textContent=x.platform+" · "+x.title;const status=document.createElement("div");status.className="pill";status.textContent=x.status;const reward=document.createElement("p");reward.textContent="Récompense annoncée : "+(x.reward_amount||"à confirmer")+" "+(x.reward_asset||"");const eligibility=document.createElement("p");eligibility.textContent="Éligibilité : "+x.eligibility_country;const req=document.createElement("p");req.textContent="Conditions : "+x.requirements;const costs=document.createElement("p");costs.textContent="Dépôt : "+x.deposit_required+" · Frais : "+(x.fee_notes||"à vérifier");const link=document.createElement("a");link.href=x.official_url;link.target="_blank";link.rel="noopener noreferrer";link.textContent="Consulter l’annonce officielle";link.style.color="#31d18a";const verified=document.createElement("small");verified.className="muted";verified.textContent="Dernière vérification du registre : "+x.last_verified_at;card.append(title,status,reward,eligibility,req,costs,link,document.createElement("br"),verified);box.append(card)}}catch(e){box.textContent="Campagnes indisponibles : "+e.message}}
 async function loadHistory(){try{const d=await api("/v2/history");$("history-count").textContent=d.simulations.length;$("history-list").innerHTML=d.simulations.length?d.simulations.map(s=>"<div class='row' style='justify-content:space-between;border-bottom:1px solid #24483b;padding:9px 0'><span><b>"+s.actif+"</b><br><small class='muted'>"+new Date(s.created_at).toLocaleString("fr-FR")+"</small></span><span>"+money(s.resultat_net_usd)+" USD<br><small class='muted'>"+s.rendement_pct+" %</small></span></div>").join(""):"Aucune simulation enregistrée."}catch(e){$("history-list").textContent=e.message}}
@@ -378,7 +397,7 @@ export default {
         return json({ mission: "RECHERCHE_CAMPAGNES", ...result });
       }
       if (path === "/v2/wallet" && request.method === "GET") {
-        const snapshot = await walletSnapshot();
+        const snapshot = await walletSnapshot(env);
         return json(snapshot);
       }
       if (path === "/v2/rewards" && request.method === "GET") {
