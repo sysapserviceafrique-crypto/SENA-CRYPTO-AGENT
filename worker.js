@@ -79,33 +79,45 @@ async function marketData() {
 
 async function discoverBinanceCampaigns(env) {
   if (!env.DB) throw new Error("Base D1 non connectée.");
-  const sourceUrl = "https://www.binance.com/en/press";
-  const response = await fetch(sourceUrl, { headers: { "accept": "text/html", "user-agent": "SENA-CRYPTO-AGENT/2.2 campaign-discovery" } });
-  if (!response.ok) throw new Error("Source officielle Binance indisponible (HTTP " + response.status + ").");
-  const html = await response.text();
-  const anchors = [...html.matchAll(/<a\b[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi)];
-  const keywords = /airdrop|learn.?earn|reward|rewards|launchpool|megadrop|campaign|token voucher|word of the day|share .* tokens|bonus blitz|distribution/i;
-  const clean = value => value.replace(/<[^>]*>/g, " ").replace(/&amp;/g, "&").replace(/&#x27;|&#39;/g, "'").replace(/&quot;/g, '"').replace(/&nbsp;/g, " ").replace(/\s+/g, " ").trim();
+  const sources = [
+    "https://www.binance.com/en/support/announcement/",
+    "https://www.binance.com/en/press"
+  ];
+  const keywords = /airdrop|learn.?earn|reward|rewards|launchpool|megadrop|campaign|token voucher|word of the day|bonus blitz|giveaway|community rewards|activity|quiz/i;
+  const clean = value => value.replace(/<[^>]*>/g, " ").replace(/&amp;/g, "&").replace(/&#x27;|&#39;/g, "'").replace(/&quot;/g, '"').replace(/&nbsp;/g, " ").replace(/\\s+/g, " ").trim();
   const found = new Map();
-  for (const match of anchors) {
-    const title = clean(match[2]);
-    let link = match[1];
-    if (!title || title.length < 12 || !keywords.test(title)) continue;
-    if (link.startsWith("/")) link = "https://www.binance.com" + link;
-    if (!/^https:\/\/www\.binance\.com\/(en\/(press|support\/announcement|square\/post))/i.test(link)) continue;
-    if (link.includes("/press") && link.replace(/\/$/, "") === sourceUrl) continue;
-    const idPart = link.split("?")[0].split("/").filter(Boolean).slice(-2).join("-").toLowerCase().replace(/[^a-z0-9-]/g, "").slice(0,90);
-    const id = "binance-auto-" + (idPart || crypto.randomUUID().slice(0,12));
-    found.set(id, { id, title: title.slice(0,240), official_url: link });
+  const sourceResults = [];
+  for (const sourceUrl of sources) {
+    try {
+      const response = await fetch(sourceUrl, { headers: { "accept": "text/html", "user-agent": "SENA-CRYPTO-AGENT/2.3 campaign-discovery" } });
+      if (!response.ok) { sourceResults.push({ source: sourceUrl, statut: "HTTP_" + response.status }); continue; }
+      const html = await response.text();
+      const anchors = [...html.matchAll(/<a\\b[^>]*href=["']([^"']+)["'][^>]*>([\\s\\S]*?)<\\/a>/gi)];
+      for (const match of anchors) {
+        const title = clean(match[2]);
+        let link = match[1].replace(/\\\\u002F/g, "/").replace(/&amp;/g, "&");
+        if (!title || title.length < 12 || !keywords.test(title)) continue;
+        if (link.startsWith("/")) link = "https://www.binance.com" + link;
+        if (!/^https:\\/\\/www\\.binance\\.com\\/(en\\/(press|support\\/announcement|square\\/post))/i.test(link)) continue;
+        if (link.replace(/\\/$/, "") === sourceUrl.replace(/\\/$/, "")) continue;
+        const normalized = link.split("?")[0];
+        const idPart = normalized.split("/").filter(Boolean).slice(-2).join("-").toLowerCase().replace(/[^a-z0-9-]/g, "").slice(0,90);
+        const id = "binance-auto-" + (idPart || crypto.randomUUID().slice(0,12));
+        found.set(id, { id, title: title.slice(0,240), official_url: normalized, source_url: sourceUrl });
+      }
+      sourceResults.push({ source: sourceUrl, statut: "OK", liens_analyses: anchors.length });
+    } catch (error) {
+      sourceResults.push({ source: sourceUrl, statut: "ERREUR", detail: error.message });
+    }
   }
   const now = new Date().toISOString();
   let saved = 0;
-  for (const item of [...found.values()].slice(0,40)) {
-    await env.DB.prepare("INSERT INTO reward_campaigns (id, platform, title, reward_asset, reward_amount, eligibility_country, start_at, end_at, requirements, deposit_required, fee_notes, status, official_url, source_url, last_verified_at, created_at) VALUES (?, ?, ?, NULL, NULL, ?, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET title=excluded.title, official_url=excluded.official_url, last_verified_at=excluded.last_verified_at")
-      .bind(item.id, "Binance", item.title, "Côte d'Ivoire : éligibilité à vérifier dans le compte", "Annonce détectée automatiquement sur la newsroom officielle. Vérifier la période, le KYC, les pays admis, les tâches et la disponibilité dans le compte.", "INCONNU — ne pas participer avant vérification des conditions", "Frais et conditions de retrait à vérifier", "A_VERIFIER", item.official_url, sourceUrl, now, now).run();
+  for (const item of [...found.values()].slice(0,60)) {
+    await env.DB.prepare("INSERT INTO reward_campaigns (id, platform, title, reward_asset, reward_amount, eligibility_country, start_at, end_at, requirements, deposit_required, fee_notes, status, official_url, source_url, last_verified_at, created_at) VALUES (?, ?, ?, NULL, NULL, ?, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET title=excluded.title, official_url=excluded.official_url, source_url=excluded.source_url, last_verified_at=excluded.last_verified_at")
+      .bind(item.id, "Binance", item.title, "Côte d'Ivoire : éligibilité à vérifier dans le compte", "Annonce détectée sur une page officielle Binance. L'agent doit lire les conditions complètes : pays admis, date d'inscription, KYC, tâches, stock de récompenses et éventuelles restrictions.", "INCONNU — vérifier si dépôt, achat, trading ou blocage de fonds exigé avant participation", "Frais, retrait et durée de validité à vérifier", "A_VERIFIER", item.official_url, item.source_url, now, now).run();
     saved++;
   }
-  return { source: sourceUrl, annonces_pertinentes_detectees: found.size, campagnes_enregistrees_ou_actualisees: saved, verifie_le: now, statut: "DETECTION_AUTOMATIQUE_A_CONFIRMER", note: "La détection ne prouve ni l'éligibilité en Côte d'Ivoire, ni l'absence de dépôt, ni l'ouverture de la campagne." };
+  return { sources: sourceResults, annonces_pertinentes_detectees: found.size, campagnes_enregistrees_ou_actualisees: saved, verifie_le: now, statut: "DETECTION_AUTOMATIQUE_A_CONFIRMER", note: "Une annonce détectée ne prouve ni l'éligibilité en Côte d'Ivoire, ni l'absence de dépôt, ni l'ouverture de la campagne. Les offres exigeant achat, trading ou blocage de fonds restent à écarter selon la préférence sans dépôt." };
 }
 
 async function readBody(request) {
