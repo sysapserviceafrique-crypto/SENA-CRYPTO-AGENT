@@ -36,28 +36,26 @@ async function askAI(env, prompt) {
 }
 
 async function marketData() {
-  const urls = [
-    "https://data-api.binance.vision/api/v3/ticker/24hr",
-    "https://api.binance.com/api/v3/ticker/24hr"
-  ];
-  let lastError;
-  for (const url of urls) {
-    try {
-      const r = await fetch(url, { headers: { "accept": "application/json" } });
-      if (!r.ok) throw new Error("Binance HTTP " + r.status);
-      const data = await r.json();
-      return data.filter(x => x.symbol.endsWith("USDT"))
-        .sort((a, b) => Math.abs(Number(b.priceChangePercent)) - Math.abs(Number(a.priceChangePercent)))
-        .slice(0, 15)
-        .map(x => ({
-          paire: x.symbol,
-          prix: x.lastPrice,
-          variation_24h_pct: x.priceChangePercent,
-          volume_24h: x.quoteVolume
-        }));
-    } catch (e) { lastError = e; }
-  }
-  throw new Error(lastError?.message || "Données de marché indisponibles.");
+  // Source publique alternative à Binance : CoinLore (données en USD).
+  // Attribution de la source conservée dans la réponse API.
+  const response = await fetch("https://api.coinlore.com/api/v2/tickers/?start=0&limit=100", {
+    headers: { "accept": "application/json" }
+  });
+  if (!response.ok) throw new Error("CoinLore HTTP " + response.status);
+  const payload = await response.json();
+  if (!Array.isArray(payload.data)) throw new Error("Réponse CoinLore invalide.");
+  return payload.data
+    .filter(x => x && x.symbol && x.price_usd !== null)
+    .sort((a, b) => Math.abs(Number(b.percent_change_24h || 0)) - Math.abs(Number(a.percent_change_24h || 0)))
+    .slice(0, 15)
+    .map(x => ({
+      actif: x.name,
+      symbole: x.symbol,
+      prix_usd: x.price_usd,
+      variation_24h_pct: x.percent_change_24h,
+      volume_24h_usd: x.volume_24h_usd ?? x.volume24 ?? null,
+      rang: x.rank
+    }));
 }
 
 export default {
