@@ -141,7 +141,7 @@ async function saveSimulation(env, result) {
   }
 }
 
-const DASHBOARD_HTML = \`<!doctype html>
+const DASHBOARD_HTML = `<!doctype html>
 <html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#071b16"><title>SENA CRYPTO AGENT</title>
 <style>
 :root{color-scheme:dark;--bg:#071b16;--panel:#102820;--line:#24483b;--green:#31d18a;--muted:#a8c2b5;--orange:#f3a64b}
@@ -182,7 +182,7 @@ $("refresh-market").onclick=loadMarket;$("refresh-history").onclick=loadHistory;
 $("analyze").onclick=async()=>{const b=$("analyze");b.disabled=true;$("analysis-result").textContent="Les cinq agents travaillent…";try{const d=await api("/v2/analyze",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({question:$("question").value})});$("analysis-result").textContent=d.resultats.map(x=>"AGENT "+x.agent+" · "+x.statut+"\n"+(x.reponse||x.erreur)).join("\n\n")}catch(e){$("analysis-result").textContent="Erreur : "+e.message}finally{b.disabled=false}};
 $("simulate").onclick=async()=>{const b=$("simulate");b.disabled=true;$("simulation-result").textContent="Calcul en cours…";try{const d=await api("/v2/simulate",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({actif:$("asset").value,capital_usd:Number($("capital").value),allocation_pct:Number($("allocation").value),prix_entree:Number($("entry").value),prix_sortie:Number($("exit").value),frais_pct:Number($("fees").value),slippage_pct:0.1})});$("simulation-result").textContent=JSON.stringify(d,null,2);loadHistory()}catch(e){$("simulation-result").textContent="Erreur : "+e.message}finally{b.disabled=false}};
 loadStatus();loadMarket();loadHistory();
-</script></body></html>\`;
+</script></body></html>`;
 
 export default {
   async fetch(request, env) {
