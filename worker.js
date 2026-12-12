@@ -1,5 +1,5 @@
 const MODEL = "nvidia/nemotron-3-ultra-550b-a55b:free";
-const VERSION = "2.11.0";
+const VERSION = "2.12.0";
 const AGENTS = [
   { id: "SPOTTER", role: "Surveiller les marchés, détecter les variations inhabituelles et signaler les actifs à examiner." },
   { id: "ANALYSTE", role: "Interpréter les données disponibles, distinguer faits et hypothèses et expliquer les tendances." },
@@ -77,7 +77,7 @@ async function marketData() {
 }
 
 
-function classifyCampaign(title) {
+function classifyCampaign(title, platform = "Binance") {
   const text = String(title || "").toLowerCase();
   if (/\b(p2p|trading|trade|spot|futures|margin|volume|transaction|exchange)\b/i.test(text)) {
     return { status: "EXCLUE_TRADING", country: "Côte d'Ivoire : non vérifiée", requirements: "Titre détecté comme lié au trading ou à une transaction. Exclu automatiquement selon la règle sans trading ; conditions complètes à relire avant toute autre conclusion.", deposit: "NON RETENU — trading/transaction détecté" };
@@ -92,7 +92,8 @@ function classifyCampaign(title) {
     return { status: "EXCLUE_BLOCAGE", country: "Côte d'Ivoire : non vérifiée", requirements: "Titre détecté comme impliquant un blocage ou du staking. Exclu automatiquement selon la règle sans fonds immobilisés.", deposit: "BLOCAGE DE FONDS DÉTECTÉ DANS LE TITRE" };
   }
   if (/new users only|new user|registered after|created after|newly registered|nouveaux utilisateurs uniquement|nouveau compte/i.test(text)) {
-    return { status: "NON_ELIGIBLE_COMPTE_EXISTANT", country: "Côte d'Ivoire : non vérifiée", requirements: "Offre apparemment réservée aux nouveaux comptes. Le compte Binance de l'utilisateur est déjà existant ; non retenue.", deposit: "AUCUN DÉPÔT CONFIRMÉ — critère nouveau compte" };
+    if (platform === "Binance") return { status: "NON_ELIGIBLE_COMPTE_EXISTANT", country: "Côte d'Ivoire : non vérifiée", requirements: "Offre apparemment réservée aux nouveaux comptes Binance. Le compte Binance de l'utilisateur est déjà existant ; non retenue.", deposit: "AUCUN DÉPÔT CONFIRMÉ — critère nouveau compte" };
+    return { status: "A_VERIFIER", country: "Éligibilité liée à l'ancienneté du compte à vérifier", requirements: "Offre apparemment réservée aux nouveaux comptes sur " + platform + ". L'ancienneté du compte de l'utilisateur sur cette plateforme n'est pas connue.", deposit: "AUCUN DÉPÔT CONFIRMÉ — critère nouveau compte à vérifier" };
   }
   return { status: "A_VERIFIER", country: "Côte d'Ivoire : éligibilité à vérifier dans le compte", requirements: "Annonce détectée. Pays admis, date d'inscription, KYC, tâches, stock de récompenses et conditions complètes non encore confirmés.", deposit: "INCONNU — vérifier dépôt, achat, trading ou blocage de fonds" };
 }
@@ -165,7 +166,7 @@ async function discoverBinanceCampaigns(env) {
   let saved = 0;
   const classificationCounts = {};
   for (const item of [...found.values()].slice(0,60)) {
-    const classification = classifyCampaign(item.title);
+    const classification = classifyCampaign(item.title, item.platform || "Binance");
     classificationCounts[classification.status] = (classificationCounts[classification.status] || 0) + 1;
     await env.DB.prepare("INSERT INTO reward_campaigns (id, platform, title, reward_asset, reward_amount, eligibility_country, start_at, end_at, requirements, deposit_required, fee_notes, status, official_url, source_url, last_verified_at, created_at) VALUES (?, ?, ?, NULL, NULL, ?, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET title=excluded.title, eligibility_country=excluded.eligibility_country, requirements=excluded.requirements, deposit_required=excluded.deposit_required, status=excluded.status, official_url=excluded.official_url, source_url=excluded.source_url, last_verified_at=excluded.last_verified_at")
       .bind(item.id, item.platform || "Binance", item.title, classification.country, classification.requirements, classification.deposit, "Frais, retrait et durée de validité à vérifier", classification.status, item.official_url, item.source_url, now, now).run();
