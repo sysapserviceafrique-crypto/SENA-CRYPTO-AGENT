@@ -183,7 +183,7 @@ async function discoverBinanceCampaigns(env) {
 async function reviewPendingCampaigns(env) {
   if (!env.DB) throw new Error("Base D1 non connectée.");
   const pending = await env.DB.prepare(
-    "SELECT id, title, official_url FROM reward_campaigns WHERE status = 'A_VERIFIER' ORDER BY last_verified_at DESC LIMIT 8"
+    "SELECT id, title, official_url FROM reward_campaigns WHERE status = 'A_VERIFIER' AND (requirements IS NULL OR requirements NOT LIKE '%Preuve relevée :%') ORDER BY last_verified_at DESC LIMIT 8"
   ).all();
   const reviewed = [];
   for (const campaign of pending.results || []) {
