@@ -89,7 +89,7 @@ export default {
       if (path === "/agents") return json({ agents: AGENTS, mode: "SIMULATION", trading_reel: false });
       if (path === "/market" || path === "/spotter" || path === "/market-test") {
         const market = await marketData();
-        return json({ source: "Binance", donnees: market, avertissement: "Données indicatives, pas un conseil financier." });
+        return json({ source: "CoinLore", donnees: market, avertissement: "Données indicatives, pas un conseil financier." });
       }
       if (path === "/test") {
         const answer = await askAI(env, "Présente-toi en deux phrases et confirme que tu fonctionnes pour SENA CRYPTO AGENT en mode simulation uniquement.");
