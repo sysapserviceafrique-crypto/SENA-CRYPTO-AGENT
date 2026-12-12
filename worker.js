@@ -81,7 +81,8 @@ async function discoverBinanceCampaigns(env) {
   if (!env.DB) throw new Error("Base D1 non connectée.");
   const sources = [
     "https://www.binance.com/en/support/announcement/",
-    "https://www.binance.com/en/press"
+    "https://www.binance.com/en/press",
+    "https://t.me/s/binance_announcements"
   ];
   const keywords = /airdrop|learn.?earn|reward|rewards|launchpool|megadrop|campaign|token voucher|word of the day|bonus blitz|giveaway|community rewards|activity|quiz/i;
   const clean = value => value.replace(/<[^>]*>/g, " ").replace(/&amp;/g, "&").replace(/&#x27;|&#39;/g, "'").replace(/&quot;/g, '"').replace(/&nbsp;/g, " ").replace(/\s+/g, " ").trim();
