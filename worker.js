@@ -1,5 +1,5 @@
 const MODEL = "nvidia/nemotron-3-ultra-550b-a55b:free";
-const VERSION = "2.13.0";
+const VERSION = "2.14.0";
 const AGENTS = [
   { id: "SPOTTER", role: "Surveiller les marchés, détecter les variations inhabituelles et signaler les actifs à examiner." },
   { id: "ANALYSTE", role: "Interpréter les données disponibles, distinguer faits et hypothèses et expliquer les tendances." },
@@ -105,9 +105,14 @@ async function discoverBinanceCampaigns(env) {
     "https://t.me/s/binance_announcements",
     "https://announcements.bybit.com/en/",
     "https://www.okx.com/help/section/announcements-latest-announcements",
-    "https://www.okx.com/help/section/latest-events"
+    "https://www.okx.com/help/section/latest-events",
+    "https://www.coinbase.com/learning-rewards",
+    "https://coinmarketcap.com/airdrop/",
+    "https://app.galxe.com/quest",
+    "https://layer3.xyz/quests",
+    "https://zealy.io/explore"
   ];
-  const keywords = /airdrop|learn.?earn|reward|rewards|launchpool|megadrop|campaign|token voucher|word of the day|bonus blitz|giveaway|community rewards|activity|quiz/i;
+  const keywords = /airdrop|learn.?earn|reward|rewards|launchpool|megadrop|campaign|token voucher|word of the day|bonus blitz|giveaway|community rewards|activity|quiz|quest|points|claim/i;
   const clean = value => value.replace(/<[^>]*>/g, " ").replace(/&amp;/g, "&").replace(/&#x27;|&#39;/g, "'").replace(/&quot;/g, '"').replace(/&nbsp;/g, " ").replace(/\s+/g, " ").trim();
   const found = new Map();
   const sourceResults = [];
@@ -145,9 +150,9 @@ async function discoverBinanceCampaigns(env) {
           let linkUrl;
           try { linkUrl = new URL(link); } catch { continue; }
           const host = linkUrl.hostname.toLowerCase();
-          const platform = /(^|\.)bybit\.com$|(^|\.)bybitglobal\.com$/.test(host) ? "Bybit" : /(^|\.)okx\.com$/.test(host) ? "OKX" : /(^|\.)(binance\.com|binance\.bh)$/.test(host) ? "Binance" : null;
+          const platform = /(^|\.)bybit\.com$|(^|\.)bybitglobal\.com$/.test(host) ? "Bybit" : /(^|\.)okx\.com$/.test(host) ? "OKX" : /(^|\.)(binance\.com|binance\.bh)$/.test(host) ? "Binance" : /(^|\.)coinbase\.com$/.test(host) ? "Coinbase" : /(^|\.)coinmarketcap\.com$/.test(host) ? "CoinMarketCap" : /(^|\.)galxe\.com$/.test(host) ? "Galxe" : /(^|\.)layer3\.xyz$/.test(host) ? "Layer3" : /(^|\.)zealy\.io$/.test(host) ? "Zealy" : null;
           if (!platform || linkUrl.protocol !== "https:") continue;
-          const validPath = platform === "Binance" ? /^\/(en\/(press|support\/announcement|square\/post))/i.test(linkUrl.pathname) : platform === "Bybit" ? /\/article\//i.test(linkUrl.pathname) : /\/help\//i.test(linkUrl.pathname);
+          const validPath = platform === "Binance" ? /^\/(en\/(press|support\/announcement|square\/post))/i.test(linkUrl.pathname) : platform === "Bybit" ? /\/article\//i.test(linkUrl.pathname) : platform === "OKX" ? /\/help\//i.test(linkUrl.pathname) : platform === "Coinbase" ? /learning-rewards|learn/i.test(linkUrl.pathname) : platform === "CoinMarketCap" ? /airdrop/i.test(linkUrl.pathname) : platform === "Galxe" ? /quest|campaign/i.test(linkUrl.pathname) : platform === "Layer3" ? /quests?/i.test(linkUrl.pathname) : platform === "Zealy" ? /explore|\/c\//i.test(linkUrl.pathname) : false;
           if (!validPath) continue;
           if (link.replace(/\/$/, "") === sourceUrl.replace(/\/$/, "")) continue;
           const normalized = link.split("?")[0];
@@ -199,7 +204,7 @@ async function reviewPendingCampaigns(env) {
     const now = new Date().toISOString();
     try {
       const u = new URL(campaign.official_url);
-      if (u.protocol !== "https:" || !/(^|\.)(binance\.com|binance\.bh|bybit\.com|bybitglobal\.com|okx\.com)$/i.test(u.hostname)) {
+      if (u.protocol !== "https:" || !/(^|\.)(binance\.com|binance\.bh|bybit\.com|bybitglobal\.com|okx\.com|coinbase\.com|coinmarketcap\.com|galxe\.com|layer3\.xyz|zealy\.io)$/i.test(u.hostname)) {
         throw new Error("Domaine officiel de plateforme non autorisé.");
       }
       const response = await fetch(u.toString(), {
