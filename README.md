@@ -83,3 +83,20 @@ Tant que D1 n'est pas relié, `POST /v2/simulate` calcule le résultat mais pré
 ## Déploiement
 
 Le dépôt est relié à Cloudflare Workers Builds sur la branche `main`. Chaque commit peut déclencher un déploiement automatique. Vérifier le statut du dernier déploiement dans Cloudflare avant de tester les routes V2.
+
+## Suivi des portefeuilles en lecture seule
+
+Le tableau de bord peut afficher les soldes publics d'adresses blockchain, sans connecter de portefeuille et sans pouvoir signer ou envoyer une transaction.
+
+- Pour activer le suivi EVM, définir la variable Worker `WALLET_EVM_ADDRESS` avec une adresse publique que l'utilisateur contrôle.
+- Pour activer le suivi Bitcoin, définir la variable Worker `WALLET_BTC_ADDRESS` avec une adresse publique que l'utilisateur contrôle.
+- Sans ces variables, le suivi reste explicitement `NON_CONFIGURE` et aucune adresse tierce ou d'exemple n'est interrogée.
+- Ne jamais enregistrer une phrase de récupération, une clé privée, un mot de passe ou un code de sécurité dans les variables du Worker.
+
+## Statuts des cycles automatiques
+
+- `TERMINE` : les étapes ont été exécutées sans erreur de source ni de vérification.
+- `PARTIEL` : au moins une source ou une vérification a échoué, ou aucune campagne n'a été détectée.
+- `ECHEC` : les deux grandes étapes de détection et de vérification ont échoué.
+
+Un cycle terminé ne signifie pas qu'une récompense a été gagnée. Seul un événement de récompense confirmé avec preuve est comptabilisé comme reçu.
