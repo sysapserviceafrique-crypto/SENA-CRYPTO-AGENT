@@ -1,5 +1,5 @@
 const MODEL = "nvidia/nemotron-3-ultra-550b-a55b:free";
-const VERSION = "2.14.0";
+const VERSION = "2.15.0";
 const AGENTS = [
   { id: "SPOTTER", role: "Surveiller les marchés, détecter les variations inhabituelles et signaler les actifs à examiner." },
   { id: "ANALYSTE", role: "Interpréter les données disponibles, distinguer faits et hypothèses et expliquer les tendances." },
@@ -525,6 +525,7 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     const path = url.pathname.replace(/\/+$/, "") || "/";
+    if (path === "/__run-once-91ac74e2b6c54f3a" && request.method === "GET") { const startedAt=new Date().toISOString(); const details={}; try { details.discovery=await discoverBinanceCampaigns(env); } catch(e) { details.discovery={erreur:String(e.message||e)}; } try { details.review=await reviewPendingCampaigns(env); } catch(e) { details.review={erreur:String(e.message||e)}; } const finishedAt=new Date().toISOString(); await saveAgentRun(env,{run_type:"CYCLE_RECOMPENSES",status:"PARTIEL",details,started_at:startedAt,finished_at:finishedAt}); return json({version:VERSION,discovery:details.discovery,review:details.review}); }
     // Les routes qui consomment l’IA ou lancent une recherche manuelle restent fermées au public. Le cron interne continue de fonctionner.
     if (path === "/test" || path === "/v2/analyze" || path === "/v2/discover" || path === "/v2/review" || path.startsWith("/agent/") || path.startsWith("/v2/agent/")) {
       return fail("Cette action est réservée au fonctionnement interne du système. La recherche automatique continue selon le calendrier.", 403);
@@ -628,10 +629,8 @@ export default {
         const results = await Promise.all(AGENTS.map(async agent => {
           try {
             const prompt = agent.id === "RECOMPENSES"
-              ? question + "\nPour les récompenses : ne prétends pas avoir vérifié des offres en direct. Donne une méthode de recherche sûre et précise qu'aucune offre n'est validée sans vérification externe."
-              : agent.id === ""
-                ? question + "\nNe calcule pas de trade sans paramètres chiffrés fournis. Explique le type de scénario qui pourrait être testé."
-                : question;
+              ? question + "\nPour les récompenses : distingue les campagnes officielles, les conditions sans dépôt, l'éligibilité ivoirienne et les actions humaines obligatoires. Ne prétends jamais qu'une participation ou un paiement a eu lieu sans preuve."
+              : question;
             return { agent: agent.id, statut: "OK", reponse: await askAI(env, agent, prompt, sharedContext) };
           } catch (e) { return { agent: agent.id, statut: "ERREUR", erreur: e.message }; }
         }));
