@@ -200,7 +200,7 @@ async function reviewPendingCampaigns(env) {
     const now = new Date().toISOString();
     try {
       const u = new URL(campaign.official_url);
-      if (u.protocol !== "https:" || !/(^|\.)(binance\.com|bybit\.com|bybitglobal\.com|okx\.com)$/i.test(u.hostname)) {
+      if (u.protocol !== "https:" || !/(^|\.)(binance\.com|binance\.bh|bybit\.com|bybitglobal\.com|okx\.com)$/i.test(u.hostname)) {
         throw new Error("Domaine officiel de plateforme non autorisé.");
       }
       const response = await fetch(u.toString(), {
@@ -268,46 +268,39 @@ async function reviewPendingCampaigns(env) {
   return { campagnes_analysees: reviewed.length, resultats: reviewed, limite: "L'analyse automatique ne réalise pas les actions sur un compte Binance connecté. CAPTCHA, quiz interactifs, consentement, KYC et signatures restent des étapes personnelles." };
 }
 
-const PUBLIC_WALLETS = {
-  evm: "0x5509ECc12a8AAAC0678F50055876e036FD3dc633",
-  bitcoin: "bc1qq9cg9h69j53z5hw9k82elkmqnjw9077uj76l5q"
-};
-async function rpcBalance(network, endpoints, address) {
-  const providers = Array.isArray(endpoints) ? endpoints : [endpoints];
-  const errors = [];
-  for (const endpoint of providers) {
-    try {
-      const response = await fetch(endpoint, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "eth_getBalance", params: [address, "latest"] }),
-        signal: AbortSignal.timeout(4000)
-      });
-      if (!response.ok) throw new Error("HTTP " + response.status);
-      const data = await response.json();
-      if (data.error) throw new Error(data.error.message || "RPC error");
-      if (typeof data.result !== "string" || !/^0x[0-9a-f]+$/i.test(data.result)) throw new Error("Réponse RPC invalide");
-      const wei = BigInt(data.result);
-      const whole = wei / 1000000000000000000n;
-      const fraction = wei % 1000000000000000000n;
-      const amount = Number(whole) + Number(fraction) / 1e18;
-      return { reseau: network, actif: network === "BNB Smart Chain" ? "BNB" : network === "Polygon" ? "POL/MATIC" : "ETH", solde: amount, statut: "OK", fournisseur: new URL(endpoint).hostname };
-    } catch (error) {
-      errors.push(new URL(endpoint).hostname + ": " + error.message);
-    }
-  }
-  return { reseau: network, actif: network === "BNB Smart Chain" ? "BNB" : network === "Polygon" ? "POL/MATIC" : "ETH", statut: "INDISPONIBLE", detail: errors.join(" | ") };
-}
+function isEvmAddress(value) { return /^0x[a-fA-F0-9]{40}$/.test(String(value || "")); }
+function isBitcoinAddress(value) { return /^(bc1[ac-hj-np-z02-9]{11,71}|[13][a-km-zA-HJ-NP-Z1-9]{25,34})$/.test(String(value || "")); }
 async function walletSnapshot(env) {
-  const address = PUBLIC_WALLETS.evm;
-  const jobs = [
-    rpcBalance("Ethereum", ["https://ethereum-rpc.publicnode.com", "https://eth.llamarpc.com", "https://public.1rpc.io/eth", "https://eth.drpc.org", "https://mainnet.gateway.tenderly.co"], address),
-    rpcBalance("BNB Smart Chain", ["https://bsc-dataseed.binance.org", "https://bsc-rpc.publicnode.com", "https://public.1rpc.io/bnb"], address),
-    rpcBalance("Polygon", ["https://polygon-bor-rpc.publicnode.com", "https://polygon.drpc.org", "https://public.1rpc.io/matic", "https://polygon.llamarpc.com"], address),
-    rpcBalance("Arbitrum One", ["https://arbitrum-one-rpc.publicnode.com", "https://arbitrum.llamarpc.com", "https://public.1rpc.io/arbitrum", "https://arb1.arbitrum.io/rpc"], address),
-    (async () => {
+  const addresses = {
+    evm: String(env.WALLET_EVM_ADDRESS || "").trim(),
+    bitcoin: String(env.WALLET_BTC_ADDRESS || "").trim()
+  };
+  const evmValid = isEvmAddress(addresses.evm);
+  const btcValid = isBitcoinAddress(addresses.bitcoin);
+  if (!evmValid && !btcValid) {
+    return {
+      statut: "NON_CONFIGURE",
+      horodatage_utc: new Date().toISOString(),
+      adresses: {},
+      soldes: [],
+      jetons: { reseaux: [], total_jetons_detectes: 0 },
+      securite: "Aucune adresse de portefeuille n'est configurée. Aucun portefeuille tiers ou exemple n'est surveillé.",
+      suivi: "Pour activer le suivi, configurer uniquement une adresse publique que l'utilisateur contrôle dans WALLET_EVM_ADDRESS et/ou WALLET_BTC_ADDRESS. Ne jamais fournir de clé privée ou phrase de récupération."
+    };
+  }
+  const jobs = [];
+  if (evmValid) {
+    jobs.push(
+      rpcBalance("Ethereum", ["https://ethereum-rpc.publicnode.com", "https://eth.llamarpc.com", "https://public.1rpc.io/eth", "https://eth.drpc.org", "https://mainnet.gateway.tenderly.co"], addresses.evm),
+      rpcBalance("BNB Smart Chain", ["https://bsc-dataseed.binance.org", "https://bsc-rpc.publicnode.com", "https://public.1rpc.io/bnb"], addresses.evm),
+      rpcBalance("Polygon", ["https://polygon-bor-rpc.publicnode.com", "https://polygon.drpc.org", "https://public.1rpc.io/matic", "https://polygon.llamarpc.com"], addresses.evm),
+      rpcBalance("Arbitrum One", ["https://arbitrum-one-rpc.publicnode.com", "https://arbitrum.llamarpc.com", "https://public.1rpc.io/arbitrum", "https://arb1.arbitrum.io/rpc"], addresses.evm)
+    );
+  }
+  if (btcValid) {
+    jobs.push((async () => {
       try {
-        const response = await fetch("https://mempool.space/api/address/" + PUBLIC_WALLETS.bitcoin, { signal: AbortSignal.timeout(5000) });
+        const response = await fetch("https://mempool.space/api/address/" + encodeURIComponent(addresses.bitcoin), { signal: AbortSignal.timeout(5000) });
         if (!response.ok) throw new Error("HTTP " + response.status);
         const data = await response.json();
         const funded = Number(data.chain_stats?.funded_txo_sum || 0);
@@ -316,8 +309,8 @@ async function walletSnapshot(env) {
         const memSpent = Number(data.mempool_stats?.spent_txo_sum || 0);
         return { reseau: "Bitcoin", actif: "BTC", solde: (funded - spent + memFunded - memSpent) / 1e8, statut: "OK", confirmations: "Solde confirmé + mempool" };
       } catch (error) { return { reseau: "Bitcoin", actif: "BTC", statut: "INDISPONIBLE", detail: error.message }; }
-    })()
-  ];
+    })());
+  }
   const balances = await Promise.all(jobs);
   const now = new Date().toISOString();
   for (const item of balances) {
@@ -337,15 +330,17 @@ async function walletSnapshot(env) {
       item.suivi_historique = "NON_ENREGISTRE";
     }
   }
-  const tokenSnapshot = await walletTokenSnapshot(env);
+  const tokenSnapshot = evmValid
+    ? await walletTokenSnapshot(env, addresses.evm)
+    : { horodatage_utc: now, reseaux: [], total_jetons_detectes: 0, note: "Aucune adresse EVM configurée." };
   return {
     statut: "LECTURE_SEULE",
     horodatage_utc: now,
     jetons: tokenSnapshot,
-    adresses: { EVM: PUBLIC_WALLETS.evm, Bitcoin: PUBLIC_WALLETS.bitcoin },
+    adresses: { ...(evmValid ? { EVM: addresses.evm } : {}), ...(btcValid ? { Bitcoin: addresses.bitcoin } : {}) },
     soldes: balances,
-    securite: "Aucune clé privée, phrase de récupération, signature ou transaction utilisée. Les jetons surveillés sont vérifiés par appels RPC publics ; seuls les contrats listés dans la surveillance sont couverts.",
-    suivi: env.DB ? "Les soldes sont comparés au dernier relevé pour repérer une hausse ou une baisse. Une hausse n'est pas une preuve de récompense : il faut identifier la transaction." : "Historique non disponible."
+    securite: "Aucune clé privée, phrase de récupération, signature ou transaction utilisée. Seules les adresses publiques configurées sont consultées.",
+    suivi: env.DB ? "Les soldes sont comparés au dernier relevé. Une hausse n'est pas une preuve de récompense : il faut identifier la transaction." : "Historique non disponible."
   };
 }
 
@@ -407,8 +402,8 @@ async function rpcTokenBalance(endpoints, tokenAddress, walletAddress) {
   }
   throw new Error(errors.slice(0, 2).join(" ; ") || "RPC indisponible");
 }
-async function walletTokenSnapshot(env) {
-  const address = PUBLIC_WALLETS.evm;
+async function walletTokenSnapshot(env, address) {
+  if (!isEvmAddress(address)) return { horodatage_utc: new Date().toISOString(), reseaux: [], total_jetons_detectes: 0, note: "Adresse EVM publique non configurée ou invalide." };
   const checkedAt = new Date().toISOString();
   const results = await Promise.all(TOKEN_NETWORKS.map(async network => {
     const tokens = [];
@@ -580,7 +575,11 @@ export default {
       try { details.review = await reviewPendingCampaigns(env); }
       catch (error) { failures++; details.review = { erreur: String(error.message || error) }; }
       const finishedAt = new Date().toISOString();
-      const status = failures === 0 ? "TERMINE" : failures === 2 ? "ECHEC" : "PARTIEL";
+      const sourceFailures = (details.discovery?.sources || []).some(source => source.statut !== "OK");
+      const reviewFailures = (details.review?.resultats || []).some(result => Boolean(result.erreur));
+      const noCampaignsFound = details.discovery?.annonces_pertinentes_detectees === 0;
+      const partial = failures > 0 || sourceFailures || reviewFailures || noCampaignsFound;
+      const status = failures === 2 ? "ECHEC" : partial ? "PARTIEL" : "TERMINE";
       try { await saveAgentRun(env, { run_type: "CYCLE_RECOMPENSES", status, details, started_at: startedAt, finished_at: finishedAt }); }
       catch (error) { console.error(JSON.stringify({ mission: "ENREGISTREMENT_CYCLE", erreur: error.message, horodatage: finishedAt })); }
       console.log(JSON.stringify({ mission: "CYCLE_RECOMPENSES", status, details, started_at: startedAt, finished_at: finishedAt }));
