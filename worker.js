@@ -316,7 +316,8 @@ async function walletSnapshot(env) {
   for (const item of balances) {
     if (item.statut !== "OK" || !env.DB) continue;
     try {
-      const previous = await env.DB.prepare("SELECT balance FROM wallet_snapshots WHERE network = ? ORDER BY checked_at DESC LIMIT 1").bind(item.reseau).all();
+      const walletAddress = item.reseau === "Bitcoin" ? addresses.bitcoin : addresses.evm;
+      const previous = await env.DB.prepare("SELECT balance FROM wallet_snapshots WHERE network = ? AND wallet_address = ? ORDER BY checked_at DESC LIMIT 1").bind(item.reseau, walletAddress).all();
       if (previous.results && previous.results.length) {
         const before = Number(previous.results[0].balance);
         const delta = item.solde - before;
@@ -325,7 +326,7 @@ async function walletSnapshot(env) {
       } else {
         item.evolution = "PREMIER_RELEVE";
       }
-      await env.DB.prepare("INSERT INTO wallet_snapshots (network, asset, balance, checked_at) VALUES (?, ?, ?, ?)").bind(item.reseau, item.actif, item.solde, now).run();
+      await env.DB.prepare("INSERT INTO wallet_snapshots (network, asset, balance, checked_at, wallet_address) VALUES (?, ?, ?, ?, ?)").bind(item.reseau, item.actif, item.solde, now, walletAddress).run();
     } catch (error) {
       item.suivi_historique = "NON_ENREGISTRE";
     }
@@ -422,8 +423,8 @@ async function walletTokenSnapshot(env, address) {
         };
         tokens.push(item);
         if (env.DB) {
-          await env.DB.prepare("INSERT INTO wallet_token_snapshots (network, token_contract, token_symbol, token_name, balance, usd_value, source, checked_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
-            .bind(item.reseau, item.contrat.toLowerCase(), item.symbole, item.nom, String(item.solde), null, "RPC direct", checkedAt).run();
+          await env.DB.prepare("INSERT INTO wallet_token_snapshots (network, token_contract, token_symbol, token_name, balance, usd_value, source, checked_at, wallet_address) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
+            .bind(item.reseau, item.contrat.toLowerCase(), item.symbole, item.nom, String(item.solde), null, "RPC direct", checkedAt, address.toLowerCase()).run();
         }
       } catch (error) { errors.push(token.symbole + ": " + error.message); }
     }
