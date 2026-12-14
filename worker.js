@@ -1,11 +1,10 @@
 const MODEL = "nvidia/nemotron-3-ultra-550b-a55b:free";
-const VERSION = "2.12.0";
+const VERSION = "2.13.0";
 const AGENTS = [
   { id: "SPOTTER", role: "Surveiller les marchés, détecter les variations inhabituelles et signaler les actifs à examiner." },
   { id: "ANALYSTE", role: "Interpréter les données disponibles, distinguer faits et hypothèses et expliquer les tendances." },
   { id: "RISQUE", role: "Évaluer volatilité, liquidité, concentration et scénarios de perte sans donner d'ordre." },
   { id: "RECOMPENSES", role: "Analyser le registre de campagnes vérifiées, contrôler les conditions, les dates, les restrictions géographiques, les dépôts et les frais. Ne jamais prétendre avoir participé ou reçu une récompense sans preuve." },
-  { id: "SIMULATEUR", role: "Calculer des scénarios fictifs à partir des paramètres fournis. Ne jamais exécuter de transaction réelle." }
 ];
 const cors = {
   "access-control-allow-origin": "*",
@@ -16,14 +15,14 @@ const cors = {
 const json = (data, status = 200) => new Response(JSON.stringify(data, null, 2), {
   status, headers: { ...cors, "content-type": "application/json; charset=utf-8" }
 });
-const fail = (message, status = 400) => json({ erreur: message, mode: "SIMULATION", trading_reel: false }, status);
+const fail = (message, status = 400) => json({ erreur: message, mode: "LECTURE_SEULE", trading_reel: false }, status);
 const systemPrompt = [
   "Tu es un agent du système SENA CRYPTO AGENT V2.",
   "Réponds en français clair et concis.",
   "Le système est strictement informatif et simulé : ne passe jamais d'ordre réel, ne connecte aucun portefeuille et ne promets aucun gain.",
   "Distingue toujours les données observées, les hypothèses et les informations non vérifiées.",
   "N'invente jamais de prix, volumes, historiques, nouvelles, programmes de récompenses ou agents.",
-  "Les seuls agents sont SPOTTER, ANALYSTE, RISQUE, RECOMPENSES et SIMULATEUR.",
+  "Les seuls agents sont SPOTTER, ANALYSTE, RISQUE et RECOMPENSES.",
   "La source de marché utilisée par le système est CoinLore. Ne l'appelle jamais Binance.",
   "Ne demande jamais de phrase secrète, clé privée, mot de passe ou code de sécurité."
 ].join(" ");
@@ -448,114 +447,46 @@ async function readBody(request) {
   catch { throw new Error("Corps JSON invalide. Envoie un objet JSON valide."); }
 }
 
-function simulate(input) {
-  const fields = ["capital_usd", "allocation_pct", "prix_entree", "prix_sortie"];
-  for (const key of fields) {
-    if (!Number.isFinite(Number(input[key]))) throw new Error("Paramètre numérique manquant ou invalide : " + key);
-  }
-  const capital = Number(input.capital_usd);
-  const allocation = Number(input.allocation_pct);
-  const entry = Number(input.prix_entree);
-  const exit = Number(input.prix_sortie);
-  const fee = input.frais_pct === undefined ? 0.1 : Number(input.frais_pct);
-  const slippage = input.slippage_pct === undefined ? 0.1 : Number(input.slippage_pct);
-  if (capital <= 0 || capital > 100000000) throw new Error("capital_usd doit être supérieur à 0 et inférieur ou égal à 100 000 000.");
-  if (allocation <= 0 || allocation > 100) throw new Error("allocation_pct doit être entre 0 et 100.");
-  if (entry <= 0 || exit <= 0) throw new Error("Les prix d'entrée et de sortie doivent être supérieurs à 0.");
-  if (!Number.isFinite(fee) || fee < 0 || fee > 10 || !Number.isFinite(slippage) || slippage < 0 || slippage > 20) throw new Error("Frais ou slippage hors limites (frais 0–10 %, slippage 0–20 %).");
-  const budget = capital * allocation / 100;
-  const effectiveEntry = entry * (1 + slippage / 100);
-  const effectiveExit = exit * (1 - slippage / 100);
-  const quantity = budget / effectiveEntry;
-  const entryNotional = quantity * effectiveEntry;
-  const exitNotional = quantity * effectiveExit;
-  const fees = (entryNotional + exitNotional) * fee / 100;
-  const gross = exitNotional - entryNotional;
-  const net = gross - fees;
-  const endCapital = capital + net;
-  return {
-    type: "SIMULATION_FICTIVE",
-    actif: String(input.actif || "ACTIF_TEST").slice(0, 40),
-    devise: "USD",
-    capital_initial_usd: Number(capital.toFixed(2)),
-    allocation_pct: allocation,
-    montant_engage_fictif_usd: Number(budget.toFixed(8)),
-    prix_entree_saisi: entry,
-    prix_sortie_saisi: exit,
-    quantite_fictive: Number(quantity.toFixed(12)),
-    frais_pct: fee,
-    slippage_pct_par_execution: slippage,
-    cout_total_frais_estime_usd: Number(fees.toFixed(8)),
-    resultat_brut_usd: Number(gross.toFixed(8)),
-    resultat_net_usd: Number(net.toFixed(8)),
-    rendement_net_sur_capital_pct: Number((net / capital * 100).toFixed(6)),
-    capital_final_fictif_usd: Number(endCapital.toFixed(8)),
-    hypothese: "Une entrée et une sortie au prix indiqué, avec frais et slippage estimés. Pas de carnet d'ordres, fiscalité ni garantie d'exécution.",
-    trading_reel: false
-  };
-}
-
-async function saveSimulation(env, result) {
-  if (!env.DB) return { enregistrement: "NON_PERSISTANT", raison: "Base D1 non encore connectée. Le calcul est effectué, mais aucun historique durable n'est conservé." };
-  const id = crypto.randomUUID();
-  try {
-    await env.DB.prepare("INSERT INTO simulations (id, actif, capital_initial_usd, resultat_net_usd, rendement_pct, details_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
-      .bind(id, result.actif, result.capital_initial_usd, result.resultat_net_usd, result.rendement_net_sur_capital_pct, JSON.stringify(result), new Date().toISOString())
-      .run();
-    return { enregistrement: "SAUVEGARDE_D1", id };
-  } catch (e) {
-    return { enregistrement: "ECHEC_SAUVEGARDE", raison: "La base D1 est liée mais sa migration SQL doit être appliquée." };
-  }
-}
-
 const DASHBOARD_HTML = `<!doctype html>
 <html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#071b16"><meta name="description" content="Suivi des campagnes de récompenses et du portefeuille SENA CRYPTO AGENT."><link rel="manifest" href="/manifest.webmanifest"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><title>SENA CRYPTO AGENT</title>
 <style>
 :root{color-scheme:dark;--bg:#071b16;--panel:#102820;--line:#24483b;--green:#31d18a;--muted:#a8c2b5;--orange:#f3a64b}
 *{box-sizing:border-box}body{margin:0;background:linear-gradient(160deg,#071b16,#0b211b 55%,#102d22);color:#f4fff9;font:15px system-ui,Arial,sans-serif}header{padding:24px 18px 18px;border-bottom:1px solid var(--line);background:#071b16}main{max-width:1050px;margin:auto;padding:18px}h1{font-size:25px;margin:0 0 6px;letter-spacing:.3px}h2{font-size:18px;margin:0 0 14px}p{color:var(--muted);line-height:1.5}.sub{margin:0}.pill{display:inline-block;border:1px solid #267451;color:var(--green);padding:5px 10px;border-radius:30px;font-size:12px;margin:12px 5px 0 0}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:13px;margin:16px 0}.card{background:linear-gradient(145deg,#102820,#0d211b);border:1px solid var(--line);border-radius:15px;padding:16px;min-width:0}.muted{color:var(--muted)}.agent{border-left:3px solid var(--green)}.agent b{display:block;margin-bottom:5px}.stat{font-size:23px;font-weight:700;margin:5px 0}.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}button{background:var(--green);color:#052015;border:0;border-radius:10px;padding:11px 15px;font-weight:700;cursor:pointer}button.secondary{background:#203f32;color:#eafff3;border:1px solid #37614e}button:disabled{opacity:.5}input{width:100%;background:#071b16;color:#fff;border:1px solid #355748;border-radius:9px;padding:11px;margin:5px 0 12px}label{font-size:13px;color:var(--muted)}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#06150f;border:1px solid var(--line);padding:12px;border-radius:10px;color:#d9f7e8;max-height:420px;overflow:auto}.notice{border-left:3px solid var(--orange);padding:10px 13px;background:#2b2417;border-radius:8px;color:#f6d8a8;font-size:13px}footer{text-align:center;color:var(--muted);padding:25px;font-size:12px}
 </style></head><body>
-<header><h1>SENA CRYPTO AGENT</h1><p class="sub">Centre de commande · Version ${VERSION} · Recherche et vérification automatiques</p><span class="pill" id="status">Connexion en cours…</span><span class="pill">5 agents IA</span><span class="pill">Trading réel désactivé</span></header>
+<header><h1>SENA CRYPTO AGENT</h1><p class="sub">Centre de commande · Version ${VERSION} · Recherche et vérification automatiques</p><span class="pill" id="status">Connexion en cours…</span><span class="pill">4 agents IA</span><span class="pill">Lecture seule · aucun ordre</span></header>
 <main>
-<div class="notice">Ce tableau de bord fournit des informations et des calculs fictifs. Il ne passe aucun ordre et ne garantit aucun gain. Les données de marché peuvent être retardées ou indisponibles.</div>
+<div class="notice">Données réelles consultées en lecture seule. Aucun ordre, dépôt, retrait ou gain n’est exécuté automatiquement. Les campagnes non vérifiées restent signalées comme telles.</div>
 <section class="grid">
 <div class="card"><div class="muted">État du système</div><div class="stat" id="system">Vérification…</div><div class="muted" id="model">—</div></div>
 <div class="card"><div class="muted">Source de marché</div><div class="stat">CoinLore</div><div class="muted" id="market-time">En attente de données</div></div>
-<div class="card"><div class="muted">Historique</div><div class="stat" id="history-count">—</div><div class="muted">Simulations enregistrées dans D1</div></div>
+<div class="card"><div class="muted">Solde BTC réel</div><div class="stat" id="wallet-top-balance">Lecture…</div><div class="muted" id="wallet-top-status">Lecture du portefeuille</div></div>
 </section>
 <h2>Derniers cycles automatiques</h2><section class="card"><div class="row"><button class="secondary" id="refresh-runs">Actualiser les exécutions</button></div><div id="agent-runs" class="muted">Lecture des dernières exécutions…</div></section>
-<h2>Les cinq agents</h2><section class="grid">
+<h2>Les quatre agents</h2><section class="grid">
 <div class="card agent"><b>SPOTTER</b><span class="muted">Repère les variations et actifs à surveiller.</span></div>
 <div class="card agent"><b>ANALYSTE</b><span class="muted">Interprète les données et explique les tendances.</span></div>
 <div class="card agent"><b>RISQUE</b><span class="muted">Évalue volatilité, liquidité et scénarios de perte.</span></div>
 <div class="card agent"><b>RECOMPENSES</b><span class="muted">Aide à repérer les récompenses gratuites et les arnaques.</span></div>
-<div class="card agent"><b>SIMULATEUR</b><span class="muted">Teste des scénarios fictifs, sans transaction réelle.</span></div>
+
 </section>
 <section class="card" style="margin-top:14px"><div class="row" style="justify-content:space-between"><h2>Campagnes de récompenses</h2><div class="row"><button class="secondary" id="refresh-rewards">Actualiser</button></div></div><p>Recherche automatique toutes les six heures. Utilise « Actualiser » pour consulter les dernières données enregistrées. Les actions de compte personnel restent sous ton contrôle.</p><div id="rewards-list" class="muted">Chargement…</div><h3>Vérifications à effectuer</h3><p>Ces contrôles ne sont pas des participations : ils servent à écarter les offres non éligibles ou payantes.</p><div id="reward-tasks" class="muted">Chargement des contrôles…</div></section>
 <section class="card" style="margin-top:14px"><div class="row" style="justify-content:space-between"><h2>Portefeuille · Suivi en lecture seule</h2><div class="row"><button class="secondary" id="copy-wallet">Copier le résultat</button><button class="secondary" id="refresh-wallet">Actualiser les soldes</button></div></div><p>Adresses publiques confirmées. Aucun accès aux clés privées, aucune signature et aucun retrait. Le dernier résultat reste affiché jusqu’à la prochaine actualisation.</p><div id="wallet-list" class="muted">Chargement…</div><h3>Jetons détectés (USDT, USDC et autres)</h3><div id="wallet-token-list" class="muted">Lecture des jetons…</div><pre id="wallet-meta">Lecture des réseaux compatibles…</pre></section>
 <section class="card"><div class="row" style="justify-content:space-between"><h2>Marché crypto</h2><button class="secondary" id="refresh-market">Actualiser</button></div><div id="market-list" class="muted">Chargement des données…</div></section>
-<section class="card" style="margin-top:14px"><h2>Simulateur fictif</h2><div class="grid">
-<div><label>Actif</label><input id="asset" value="BTC_TEST"></div><div><label>Capital fictif (USD)</label><input id="capital" type="number" value="1000" min="1"></div>
-<div><label>Allocation (%)</label><input id="allocation" type="number" value="10" min="0.01" max="100" step="0.01"></div><div><label>Prix d'entrée (USD)</label><input id="entry" type="number" value="60000" min="0.000001"></div>
-<div><label>Prix de sortie (USD)</label><input id="exit" type="number" value="63000" min="0.000001"></div><div><label>Frais (%)</label><input id="fees" type="number" value="0.1" min="0" max="10" step="0.01"></div>
-</div><button id="simulate">Calculer la simulation</button><pre id="simulation-result">Aucun calcul lancé.</pre></section>
-<section class="card" style="margin-top:14px"><div class="row" style="justify-content:space-between"><h2>Historique des simulations</h2><button class="secondary" id="refresh-history">Actualiser</button></div><div id="history-list" class="muted">Chargement…</div></section>
-</main><footer>SENA CRYPTO AGENT · Suivi public en lecture seule · Mode simulation · Aucune transaction réelle</footer>
+</main><footer>SENA CRYPTO AGENT · Surveillance réelle en lecture seule · Aucun ordre ni retrait automatique</footer>
 <script>
 const $=id=>document.getElementById(id);
 async function api(path,options={}){const controller=new AbortController();const timer=setTimeout(()=>controller.abort(),25000);try{const r=await fetch(path,{...options,signal:controller.signal});const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.erreur||"Erreur HTTP "+r.status);return d}catch(e){if(e.name==="AbortError")throw new Error("Délai dépassé : le serveur ne répond pas. Réessaie.");throw e}finally{clearTimeout(timer)}}
 function money(v){return Number(v).toLocaleString("fr-FR",{maximumFractionDigits:6})}
 async function loadAgentRuns(){const box=$("agent-runs");box.textContent="Chargement…";try{const d=await api("/v2/agent-runs");box.textContent="";if(!d.executions.length){box.textContent="Aucun cycle enregistré pour le moment.";return}for(const x of d.executions){const row=document.createElement("div");row.className="card";row.style.margin="8px 0";const title=document.createElement("b");title.textContent=x.run_type+" · "+x.status;const time=document.createElement("p");time.textContent="Début : "+new Date(x.started_at).toLocaleString("fr-FR")+" · Fin : "+new Date(x.finished_at).toLocaleString("fr-FR");const summary=document.createElement("p");const disc=x.details.discovery||{};const rev=x.details.review||{};summary.textContent="Annonces enregistrées : "+(disc.campagnes_enregistrees_ou_actualisees??"n/d")+" · Campagnes analysées : "+(rev.campagnes_analysees??"n/d")+(disc.erreur?" · Détection : "+disc.erreur:"")+(rev.erreur?" · Analyse : "+rev.erreur:"");row.append(title,time,summary);box.append(row)}}catch(e){box.textContent="Historique des cycles indisponible : "+e.message}}
 async function loadStatus(){try{const d=await api("/v2/status");$("status").textContent="Système actif";$("system").textContent=d.statut;$("model").textContent=d.modele_ia+" · D1 : "+d.base_donnees}catch(e){$("status").textContent="Connexion à vérifier";$("system").textContent=e.message}}
-async function loadWallet(){const box=$("wallet-list");box.textContent="Lecture des soldes…";try{const d=await api("/v2/wallet");if(d.statut==="NON_CONFIGURE"){box.textContent="Suivi désactivé : aucune adresse publique personnelle n’est configurée."; $("wallet-token-list").textContent="Aucun portefeuille configuré."; $("wallet-meta").textContent=JSON.stringify({statut:d.statut,securite:d.securite,suivi:d.suivi},null,2);return;}box.innerHTML="<div class='grid'>"+d.soldes.map(x=>"<div class='card'><b>"+x.reseau+" · "+(x.actif||"—")+"</b><div class='stat'>"+(x.statut==="OK"?Number(x.solde).toLocaleString("fr-FR",{maximumFractionDigits:8})+" "+x.actif:"Indisponible")+"</div><span class='muted'>"+x.statut+(x.evolution?" · "+x.evolution:"")+(x.variation_depuis_controle_precedent!==undefined?" · Δ "+Number(x.variation_depuis_controle_precedent).toLocaleString("fr-FR",{maximumFractionDigits:8}):"")+(x.detail?" · "+x.detail:"")+"</span></div>").join("")+"</div>";const tokenBox=$("wallet-token-list");tokenBox.textContent="";let tokenCount=0;for(const network of (d.jetons?.reseaux||[])){const heading=document.createElement("h4");heading.textContent=network.reseau+" · "+network.statut;tokenBox.append(heading);if(network.statut!=="OK"){const err=document.createElement("p");err.textContent=network.detail||"Données indisponibles";tokenBox.append(err);continue}for(const token of network.jetons||[]){tokenCount++;const row=document.createElement("div");row.className="row";row.style.cssText="justify-content:space-between;border-bottom:1px solid #24483b;padding:8px 0";const name=document.createElement("span");name.textContent=token.symbole+" · "+token.nom+(token.verifie?" ✓":"");const amount=document.createElement("span");amount.textContent=Number(token.solde).toLocaleString("fr-FR",{maximumFractionDigits:8})+(token.valeur_usd!==null?" · $"+Number(token.valeur_usd).toLocaleString("fr-FR",{maximumFractionDigits:2}):"");row.append(name,amount);tokenBox.append(row)}}if(!tokenCount){tokenBox.append(document.createTextNode("Aucun jeton positif détecté sur les explorateurs consultés."))}const report={statut:d.statut,mise_a_jour:new Date(d.horodatage_utc).toLocaleString("fr-FR"),securite:d.securite,suivi:d.suivi,adresses:d.adresses,soldes:d.soldes,jetons:d.jetons};$("wallet-meta").textContent=JSON.stringify(report,null,2)}catch(e){box.textContent="Suivi indisponible : "+e.message;$("wallet-meta").textContent="Erreur de lecture : "+e.message}}
+async function loadWallet(){const box=$("wallet-list");box.textContent="Lecture des soldes…";try{const d=await api("/v2/wallet");const btc=(d.soldes||[]).find(x=>x.reseau==="Bitcoin"||x.actif==="BTC");if($("wallet-top-balance"))$("wallet-top-balance").textContent=btc&&btc.statut==="OK"?Number(btc.solde).toLocaleString("fr-FR",{maximumFractionDigits:8})+" BTC":"—";if($("wallet-top-status"))$("wallet-top-status").textContent=btc&&btc.statut==="OK"?"Solde lu sur la blockchain":"Lecture BTC indisponible";if(d.statut==="NON_CONFIGURE"){if($("wallet-top-balance"))$("wallet-top-balance").textContent="Non configuré";if($("wallet-top-status"))$("wallet-top-status").textContent="Adresse publique manquante";box.textContent="Suivi désactivé : aucune adresse publique personnelle n’est configurée."; $("wallet-token-list").textContent="Aucun portefeuille configuré."; $("wallet-meta").textContent=JSON.stringify({statut:d.statut,securite:d.securite,suivi:d.suivi},null,2);return;}box.innerHTML="<div class='grid'>"+d.soldes.map(x=>"<div class='card'><b>"+x.reseau+" · "+(x.actif||"—")+"</b><div class='stat'>"+(x.statut==="OK"?Number(x.solde).toLocaleString("fr-FR",{maximumFractionDigits:8})+" "+x.actif:"Indisponible")+"</div><span class='muted'>"+x.statut+(x.evolution?" · "+x.evolution:"")+(x.variation_depuis_controle_precedent!==undefined?" · Δ "+Number(x.variation_depuis_controle_precedent).toLocaleString("fr-FR",{maximumFractionDigits:8}):"")+(x.detail?" · "+x.detail:"")+"</span></div>").join("")+"</div>";const tokenBox=$("wallet-token-list");tokenBox.textContent="";let tokenCount=0;for(const network of (d.jetons?.reseaux||[])){const heading=document.createElement("h4");heading.textContent=network.reseau+" · "+network.statut;tokenBox.append(heading);if(network.statut!=="OK"){const err=document.createElement("p");err.textContent=network.detail||"Données indisponibles";tokenBox.append(err);continue}for(const token of network.jetons||[]){tokenCount++;const row=document.createElement("div");row.className="row";row.style.cssText="justify-content:space-between;border-bottom:1px solid #24483b;padding:8px 0";const name=document.createElement("span");name.textContent=token.symbole+" · "+token.nom+(token.verifie?" ✓":"");const amount=document.createElement("span");amount.textContent=Number(token.solde).toLocaleString("fr-FR",{maximumFractionDigits:8})+(token.valeur_usd!==null?" · $"+Number(token.valeur_usd).toLocaleString("fr-FR",{maximumFractionDigits:2}):"");row.append(name,amount);tokenBox.append(row)}}if(!tokenCount){tokenBox.append(document.createTextNode("Aucun jeton positif détecté sur les explorateurs consultés."))}const report={statut:d.statut,mise_a_jour:new Date(d.horodatage_utc).toLocaleString("fr-FR"),securite:d.securite,suivi:d.suivi,adresses:d.adresses,soldes:d.soldes,jetons:d.jetons};$("wallet-meta").textContent=JSON.stringify(report,null,2)}catch(e){box.textContent="Suivi indisponible : "+e.message;$("wallet-meta").textContent="Erreur de lecture : "+e.message}}
 async function loadMarket(){const box=$("market-list");box.textContent="Chargement…";try{const d=await api("/v2/market");$("market-time").textContent="Données reçues : "+new Date(d.horodatage_utc).toLocaleString("fr-FR");box.innerHTML="<div class='grid'>"+d.donnees.map(a=>"<div class='card'><b>"+a.symbole+" · "+a.actif+"</b><div class='stat'>$"+money(a.prix_usd)+"</div><span class='muted'>24 h : "+(a.variation_24h_pct===null?"n/d":a.variation_24h_pct+" %")+"</span></div>").join("")+"</div>"}catch(e){box.textContent="Données indisponibles : "+e.message}}
 async function loadRewards(){const box=$("rewards-list");box.textContent="Chargement…";try{const d=await api("/v2/rewards");box.textContent="";if(!d.campagnes||!d.campagnes.length){box.textContent="Aucune campagne enregistrée.";return}for(const x of d.campagnes){const card=document.createElement("div");card.className="card";card.style.margin="10px 0";const title=document.createElement("b");title.textContent=x.platform+" · "+x.title;const status=document.createElement("div");status.className="pill";status.textContent=x.status;const reward=document.createElement("p");reward.textContent="Récompense annoncée : "+(x.reward_amount||"à confirmer")+" "+(x.reward_asset||"");const eligibility=document.createElement("p");eligibility.textContent="Éligibilité : "+x.eligibility_country;const req=document.createElement("p");req.textContent="Conditions : "+x.requirements;const costs=document.createElement("p");costs.textContent="Dépôt : "+x.deposit_required+" · Frais : "+(x.fee_notes||"à vérifier");const link=document.createElement("a");link.href=x.official_url;link.target="_blank";link.rel="noopener noreferrer";link.textContent="Consulter l’annonce officielle";link.style.color="#31d18a";const verified=document.createElement("small");verified.className="muted";verified.textContent="Dernière vérification du registre : "+x.last_verified_at;card.append(title,status,reward,eligibility,req,costs,link,document.createElement("br"),verified);box.append(card)}}catch(e){box.textContent="Campagnes indisponibles : "+e.message}}
 async function loadRewardTasks(){const box=$("reward-tasks");box.textContent="Chargement…";try{const d=await api("/v2/reward-center");box.textContent="";const summary=document.createElement("p");summary.textContent=d.resume.campagnes+" campagne(s) · "+d.resume.controles_a_verifier+" contrôle(s) à vérifier · "+d.resume.recompenses_recues+" récompense(s) confirmée(s)";box.append(summary);if(!d.taches.length){const empty=document.createElement("p");empty.textContent="Aucun contrôle en attente. Le prochain cycle automatique vérifiera les nouvelles annonces.";box.append(empty);return}for(const t of d.taches){const row=document.createElement("div");row.className="card";row.style.margin="8px 0";const name=document.createElement("b");name.textContent=t.platform+" · "+t.campaign_title;const task=document.createElement("p");task.textContent=t.task_name+" — "+t.status;const link=document.createElement("a");link.href=t.official_url;link.target="_blank";link.rel="noopener noreferrer";link.textContent="Ouvrir la source officielle";link.style.color="#31d18a";row.append(name,task,link);box.append(row)}}catch(e){box.textContent="Suivi des contrôles indisponible : "+e.message}}
-async function loadHistory(){try{const d=await api("/v2/history");$("history-count").textContent=d.simulations.length;$("history-list").innerHTML=d.simulations.length?d.simulations.map(s=>"<div class='row' style='justify-content:space-between;border-bottom:1px solid #24483b;padding:9px 0'><span><b>"+s.actif+"</b><br><small class='muted'>"+new Date(s.created_at).toLocaleString("fr-FR")+"</small></span><span>"+money(s.resultat_net_usd)+" USD<br><small class='muted'>"+s.rendement_pct+" %</small></span></div>").join(""):"Aucune simulation enregistrée."}catch(e){$("history-list").textContent=e.message}}
-$("refresh-market").onclick=loadMarket;$("refresh-history").onclick=loadHistory;$("refresh-wallet").onclick=loadWallet;$("copy-wallet").onclick=async()=>{const text=$("wallet-meta").textContent;if(!text||text==="Lecture des réseaux compatibles…"){alert("Attends la fin de la lecture des soldes.");return}try{await navigator.clipboard.writeText(text);$("copy-wallet").textContent="Copié !"}catch(e){const range=document.createRange();range.selectNodeContents($("wallet-meta"));const selection=window.getSelection();selection.removeAllRanges();selection.addRange(range);$("wallet-meta").scrollIntoView({behavior:"smooth",block:"center"});alert("Résultat sélectionné. Fais Copier dans le menu du téléphone.")}};
-$("simulate").onclick=async()=>{const b=$("simulate");b.disabled=true;$("simulation-result").textContent="Calcul en cours…";try{const d=await api("/v2/simulate",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({actif:$("asset").value,capital_usd:Number($("capital").value),allocation_pct:Number($("allocation").value),prix_entree:Number($("entry").value),prix_sortie:Number($("exit").value),frais_pct:Number($("fees").value),slippage_pct:0.1})});$("simulation-result").textContent=JSON.stringify(d,null,2);loadHistory()}catch(e){$("simulation-result").textContent="Erreur : "+e.message}finally{b.disabled=false}};
+$("refresh-market").onclick=loadMarket;$("refresh-history").onclick=;$("refresh-wallet").onclick=loadWallet;$("copy-wallet").onclick=async()=>{const text=$("wallet-meta").textContent;if(!text||text==="Lecture des réseaux compatibles…"){alert("Attends la fin de la lecture des soldes.");return}try{await navigator.clipboard.writeText(text);$("copy-wallet").textContent="Copié !"}catch(e){const range=document.createRange();range.selectNodeContents($("wallet-meta"));const selection=window.getSelection();selection.removeAllRanges();selection.addRange(range);$("wallet-meta").scrollIntoView({behavior:"smooth",block:"center"});alert("Résultat sélectionné. Fais Copier dans le menu du téléphone.")}};
 $("refresh-rewards").onclick=()=>{loadRewards();loadRewardTasks()};$("refresh-runs").onclick=loadAgentRuns;
 
-loadStatus();loadMarket();loadHistory();loadRewards();loadRewardTasks();loadAgentRuns();loadWallet();if("serviceWorker" in navigator){window.addEventListener("load",()=>navigator.serviceWorker.register("/sw.js").catch(()=>{}));}
+loadStatus();loadMarket();loadRewards();loadRewardTasks();loadAgentRuns();loadWallet();if("serviceWorker" in navigator){window.addEventListener("load",()=>navigator.serviceWorker.register("/sw.js").catch(()=>{}));}
 </script></body></html>`;
 
 async function saveAgentRun(env, run) {
@@ -604,11 +535,11 @@ export default {
         projet: "SENA CRYPTO AGENT",
         version: VERSION,
         statut: "ACTIF",
-        architecture: "CENTRE DE COMMANDEMENT + 5 AGENTS + SOURCE DE MARCHE + SIMULATEUR",
+        architecture: "SURVEILLANCE EN LECTURE SEULE + 4 AGENTS + SOURCE DE MARCHE + RECOMPENSES",
         agents: AGENTS.map(a => a.id),
-        mode: "SIMULATION",
+        mode: "LECTURE_SEULE",
         trading_reel: false,
-        routes_v2: ["/v2/status", "/v2/agents", "/v2/market", "/v2/simulate", "/v2/simulate-demo", "/v2/history", "/v2/rewards", "/v2/reward-center", "/v2/agent-runs", "/v2/wallet"],
+        routes_v2: ["/v2/status", "/v2/agents", "/v2/market", "/v2/rewards", "/v2/reward-center", "/v2/agent-runs", "/v2/wallet"],
         note: "Le suivi des campagnes et des cycles automatiques est enregistré dans Cloudflare D1. Les transactions réelles restent désactivées."
       });
       if (path === "/status" || path === "/v2/status") return json({
@@ -620,12 +551,12 @@ export default {
         base_donnees: env.DB ? "D1_CONNECTEE" : "NON_CONNECTEE",
         source_marche: "CoinLore",
         agents: AGENTS.map(a => a.id),
-        mode: "SIMULATION",
+        mode: "LECTURE_SEULE",
         trading_reel: false,
         surveillance: "Cron automatique toutes les 6 heures",
         suivi_cycles: "/v2/agent-runs"
       });
-      if (path === "/agents" || path === "/v2/agents") return json({ agents: AGENTS, mode: "SIMULATION", trading_reel: false });
+      if (path === "/agents" || path === "/v2/agents") return json({ agents: AGENTS, mode: "LECTURE_SEULE", trading_reel: false });
       if (path === "/market" || path === "/spotter" || path === "/market-test" || path === "/v2/market") {
         const market = await marketData();
         return json({ ...market, avertissement: "Données indicatives, instantané de marché et non conseil financier.", trading_reel: false });
@@ -633,26 +564,6 @@ export default {
       if (path === "/test") {
         const answer = await askAI(env, AGENTS[0], "Confirme en deux phrases que le système est connecté et fonctionne exclusivement en simulation.");
         return json({ connexion: "REUSSIE", modele: MODEL, reponse_ia: answer, trading_reel: false });
-      }
-      if (path === "/v2/simulate-demo" && request.method === "GET") {
-        const input = {
-          actif: "BTC_TEST",
-          capital_usd: 1000,
-          allocation_pct: 10,
-          prix_entree: 60000,
-          prix_sortie: 63000,
-          frais_pct: 0.1,
-          slippage_pct: 0.1
-        };
-        const result = simulate(input);
-        const persistence = await saveSimulation(env, result);
-        return json({ ...result, stockage: persistence, demonstration: true, mode: "SIMULATION" });
-      }
-      if (path === "/v2/simulate" && request.method === "POST") {
-        const input = await readBody(request);
-        const result = simulate(input);
-        const persistence = await saveSimulation(env, result);
-        return json({ ...result, stockage: persistence, mode: "SIMULATION" });
       }
       if (path === "/v2/discover" && request.method === "POST") {
         const result = await discoverBinanceCampaigns(env);
@@ -702,11 +613,6 @@ export default {
           note: "Recherche internationale : campagnes mondiales et multi-pays acceptées si le résident ivoirien est éligible. Les campagnes réservées à la résidence/citoyenneté d’un autre pays sont exclues. A_VERIFIER ne confirme jamais l’éligibilité."
         });
       }
-      if (path === "/v2/history") {
-        if (!env.DB) return json({ statut: "BASE_NON_CONNECTEE", simulations: [], message: "Les calculs fonctionnent, mais l'historique durable sera disponible après connexion de Cloudflare D1.", trading_reel: false });
-        const result = await env.DB.prepare("SELECT id, actif, capital_initial_usd, resultat_net_usd, rendement_pct, created_at FROM simulations ORDER BY created_at DESC LIMIT 50").all();
-        return json({ statut: "OK", simulations: result.results || [], trading_reel: false });
-      }
       if (path === "/v2/analyze" && request.method === "POST") {
         const body = await readBody(request);
         const question = String(body.question || "Fais un bilan du marché et indique les limites des données.").slice(0, 2000);
@@ -718,7 +624,7 @@ export default {
           try {
             const prompt = agent.id === "RECOMPENSES"
               ? question + "\nPour les récompenses : ne prétends pas avoir vérifié des offres en direct. Donne une méthode de recherche sûre et précise qu'aucune offre n'est validée sans vérification externe."
-              : agent.id === "SIMULATEUR"
+              : agent.id === ""
                 ? question + "\nNe calcule pas de trade sans paramètres chiffrés fournis. Explique le type de scénario qui pourrait être testé."
                 : question;
             return { agent: agent.id, statut: "OK", reponse: await askAI(env, agent, prompt, sharedContext) };
@@ -730,7 +636,7 @@ export default {
           source_partagee: market.source || "CoinLore",
           horodatage_donnees: market.horodatage_utc || null,
           resultats: results,
-          mode: "SIMULATION",
+          mode: "LECTURE_SEULE",
           trading_reel: false
         });
       }
@@ -746,15 +652,15 @@ export default {
           catch (e) { context = "Données de marché indisponibles : " + e.message; }
         }
         const answer = await askAI(env, agent, question, context);
-        return json({ agent: id, reponse: answer, mode: "SIMULATION", trading_reel: false });
+        return json({ agent: id, reponse: answer, mode: "LECTURE_SEULE", trading_reel: false });
       }
       return json({
         erreur: "Route inconnue",
-        routes: ["/", "/status", "/agents", "/market", "/test", "/v2/status", "/v2/agents", "/v2/market", "POST /v2/analyze", "POST /v2/simulate", "/v2/history", "/v2/agent/{ID}"],
+        routes: ["/", "/dashboard", "/status", "/agents", "/market", "/v2/status", "/v2/agents", "/v2/market", "/v2/rewards", "/v2/reward-center", "/v2/wallet", "/v2/agent-runs"],
         trading_reel: false
       }, 404);
     } catch (e) {
-      return json({ erreur: e.message || "Erreur interne", mode: "SIMULATION", trading_reel: false }, 500);
+      return json({ erreur: e.message || "Erreur interne", mode: "LECTURE_SEULE", trading_reel: false }, 500);
     }
   }
 };
